@@ -1,0 +1,45 @@
+name: broplay
+services:
+  gateway:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+      - game
+    restart: unless-stopped
+  web:
+    build:
+      context: .
+      target: web
+      args:
+        NEXT_PUBLIC_GAME_SERVER_URL: wss://smartcampuss.online/ws
+    environment:
+      HOSTNAME: 0.0.0.0
+    restart: unless-stopped
+  game:
+    build:
+      context: .
+      target: game
+    environment:
+      ALLOWED_ORIGIN: https://smartcampuss.online
+      DATA_FILE: /data/game-state.json
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_FROM: ${RESEND_FROM:-}
+    volumes:
+      - game_data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:2567/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+volumes:
+  game_data:
+  certificates:
+  caddy_config:

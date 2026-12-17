@@ -1,0 +1,25 @@
+services:
+  web:
+    build:
+      context: .
+      target: web
+      args:
+        NEXT_PUBLIC_GAME_SERVER_URL: ${PUBLIC_WS_URL:-ws://localhost:2567}
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+  game:
+    build:
+      context: .
+      target: game
+    environment:
+      GAME_SERVER_PORT: 2567
+      ALLOWED_ORIGIN: ${ALLOWED_ORIGIN:-http://localhost:3000}
+      DATA_FILE: /data/game-state.json
+    ports:
+      - "2567:2567"
+    volumes:
+      - game_data:/data
+    restart: unless-stopped
+volumes:
+  game_data:

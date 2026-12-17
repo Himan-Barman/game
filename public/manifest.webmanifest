@@ -1,0 +1,10 @@
+{
+  "name": "Bro Play",
+  "short_name": "BroPlay",
+  "description": "Hey bro, let's play Ludo.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b111e",
+  "theme_color": "#0b111e",
+  "icons": [{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]
+}

@@ -1,0 +1,12 @@
+node_modules
+.next
+.git
+.npm-cache
+data
+*.tsbuildinfo
+.env
+.env.local
+.env.*
+!.env.example
+*.pem
+*.key

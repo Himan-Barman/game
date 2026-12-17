@@ -1,0 +1,21 @@
+import type { LudoState } from './ludo';
+
+export type Mode = 'local' | 'computer' | 'online' | 'private';
+export type Guest = { id: string; secret: string; name: string };
+export type Room = {
+  code: string;
+  capacity: number;
+  private: boolean;
+  host: string;
+  members: { id: string; name: string; ready: boolean; bot?: boolean; connected: boolean }[];
+  state?: LudoState;
+  chat: { id: string; name: string; text: string; time: number }[];
+  deadline: number | null;
+};
+
+export const MODE_LABEL: Record<Mode, string> = {
+  local: 'Pass & play',
+  computer: 'Vs computer',
+  online: 'Online match',
+  private: 'Private room',
+};

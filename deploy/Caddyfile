@@ -1,0 +1,8 @@
+smartcampuss.online {
+	handle /ws {
+		reverse_proxy game:2567
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}
