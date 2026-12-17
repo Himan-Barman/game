@@ -44,6 +44,7 @@ export function useDiceRollAnimation(lastRoll: LudoState['lastRoll'], onRoll: ()
     if (fallbackTimer.current !== null) window.clearTimeout(fallbackTimer.current);
     fallbackTimer.current = null;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setVisual({ key, result: value, stage: 'rolling' });
     const remaining = reducedMotion ? 0 : Math.max(0, 680 - (performance.now() - startedAt.current));
     settleTimer.current = window.setTimeout(() => {
       if (sequence.current !== key) return;

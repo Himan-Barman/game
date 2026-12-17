@@ -300,3 +300,9 @@
 .email-dialog h2 { margin:0 0 18px; font:700 25px var(--font-display); }
 .email-dialog form { display:grid; gap:16px; }
 .email-dialog > .ui-button { margin-top:8px; }
+.scorecard table { width: 100%; margin-top: 20px; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.scorecard th, .scorecard td { text-align: right; padding: 12px 2px; border-bottom: 1px solid var(--color-border); }
+.scorecard th:first-child { text-align: left; }
+.scorecard thead th { font-size: 11px; color: var(--color-text-muted); }
+.scorecard th i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; }
+.scorecard__event { line-height: 1.5; font-size: 13px; color: var(--color-text-soft); }
