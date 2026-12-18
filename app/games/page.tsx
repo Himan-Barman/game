@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { games } from '@/games/catalog';
 import { ArrowLeft } from 'lucide-react';
 import { Brand, Eyebrow, GameCard } from '@/components/ui';
 
@@ -10,9 +11,7 @@ export default function Games() {
       <h1>Find your next<br /><span>favorite.</span></h1>
       <p>We’re starting with the one that brings everyone around the table.</p>
       <div className="game-grid">
-        <GameCard game="ludo" title="Ludo" subtitle="2–6 players · local, computer, online" href="/play/ludo?mode=computer" />
-        <GameCard game="chess" title="Chess" subtitle="Coming later" />
-        <GameCard game="carrom" title="Carrom" subtitle="Coming later" />
+        {games.map(game=><GameCard key={game.id} game="ludo" title={game.name} subtitle={game.description} href={game.href}/>)}
       </div>
     </main>
   </div>;

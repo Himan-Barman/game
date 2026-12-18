@@ -1,0 +1,67 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { ArrowUpRight } from 'lucide-react';
+import { Brand } from '@/components/ui';
+import { request } from '@/lib/api-client';
+import '@/app/account.css';
+
+type Section='profile'|'friends'|'history'|'settings'|'admin';
+const descriptions:Record<Section,string>={profile:'Your place at the table.',friends:'Good company is a username away.',history:'Every finished online match, kept here.',settings:'Make Bro Play feel like yours.',admin:'Player safety and platform activity.'};
+const avatars:Record<string,string>={orbit:'◉',dice:'⚄',bolt:'ϟ',crown:'♛',leaf:'❧',star:'✦'};
+function formData(event:React.FormEvent<HTMLFormElement>) {event.preventDefault();return Object.fromEntries(new FormData(event.currentTarget));}
+
+export default function AccountPage({section}:{section:Section}) {
+  const [data,setData]=useState<any>(null);
+  const [user,setUser]=useState<any>(null);
+  const [error,setError]=useState('');
+  const [status,setStatus]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [loaded,setLoaded]=useState(false);
+  const load=useCallback(async()=>{
+    try { const me=await request('me');setUser(me.user);if(me.user) setData(await request(section)); }
+    catch(error) {setError((error as Error).message);} finally {setLoaded(true);}
+  },[section]);
+  useEffect(()=>{void load();},[load]);
+  const act=async(path:string,payload:unknown,message='Saved.')=>{
+    setBusy(true);setError('');setStatus('');
+    try { await request(path,payload);setStatus(message);await load();return true; }
+    catch(error) {setError((error as Error).message);return false;} finally {setBusy(false);}
+  };
+  return <div className="account-page"><header className="account-top container"><Brand/><Link href="/play/ludo?mode=online">Play a match <ArrowUpRight size={16}/></Link></header>
+    <main className="account-layout container"><nav className="account-nav" aria-label="Account navigation">{(['profile','friends','history','settings'] as Section[]).map(item=><Link href={'/'+item} key={item} aria-current={item===section?'page':undefined}>{item[0].toUpperCase()+item.slice(1)}</Link>)}{user?.role==='admin' && <Link href="/admin" aria-current={section==='admin'?'page':undefined}>Admin</Link>}{user && <button onClick={async()=>{if(await act('logout',{})) window.location.assign('/');}} disabled={busy}>Sign out</button>}</nav>
+    <section className="account-content"><span className="account-kicker">BRO PLAY / YOUR ACCOUNT</span><h1>{section[0].toUpperCase()+section.slice(1)}</h1><p className="account-description">{descriptions[section]}</p>
+      {error && <p className="ui-error" role="alert">{error}</p>}{status && <p className="account-status" role="status">{status}</p>}
+      {!loaded ? <p role="status">Loading your account…</p> : !user ? <div className="account-panel"><h2>Save your seat.</h2><p>Sign in to see your profile, friends, and online match history.</p><Link className="ui-button ui-button--primary" href="/login">Sign in</Link> <Link className="ui-button ui-button--quiet" href="/register">Create account</Link></div> : data && <>
+      {section==='profile' && <>
+        <div className="account-panel"><div className="account-avatar" aria-label={`${user.avatar} avatar`}>{user.avatar.startsWith('data:image/webp;')?<img src={user.avatar} alt="Your avatar" width={64} height={64}/>:avatars[user.avatar]}</div><h2 style={{marginTop:18,marginBottom:4}}>{user.display_name}</h2><p>@{user.username}</p><div className="account-stats"><div><strong>{data.statistics.played}</strong><span>Matches played</span></div><div><strong>{data.statistics.won}</strong><span>Wins</span></div><div><strong>{data.statistics.played?Math.round(data.statistics.won/data.statistics.played*100):0}%</strong><span>Win rate</span></div></div><p>Statistics include completed server-hosted matches.</p></div>
+        {!user.verified_at && <div className="account-panel"><h2>Verify your email</h2><p>Confirm {user.email} to send friend requests.</p><button disabled={busy} className="ui-button ui-button--secondary" onClick={()=>act('verification',{},'Check your inbox for a verification link.')}>Send verification link</button></div>}
+        <div className="account-panel"><h2>Edit profile</h2><label className="avatar-upload">Upload a photo<input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={async event=>{
+          const file=event.target.files?.[0];if(!file)return;
+          if(file.size>250000){setError('Choose an image under 250 KB.');return;}
+          const reader=new FileReader();reader.onload=()=>{void act('avatar',{image:reader.result},'Avatar updated.');};reader.readAsDataURL(file);
+        }}/><small>PNG, JPEG, or WebP. Up to 250 KB.</small></label><form className="account-form" onSubmit={event=>{void act('profile',formData(event));}}><label>Display name<input className="ui-input" name="name" defaultValue={user.display_name} required maxLength={24}/></label><label>About you<textarea className="ui-input" name="bio" defaultValue={user.bio} maxLength={160}/></label><fieldset className="avatar-options"><legend>Your avatar</legend>{Object.entries(avatars).map(([name,symbol])=><label key={name}><input type="radio" name="avatar" value={name} defaultChecked={user.avatar===name} aria-label={name}/><span aria-hidden="true">{symbol}</span></label>)}</fieldset><button className="ui-button ui-button--primary" disabled={busy}>Save profile</button></form></div>
+      </>}
+      {section==='friends' && <>
+        <div className="account-panel"><h2>Add a friend</h2><form className="account-form account-inline-form" onSubmit={event=>{void act('friends/request',formData(event),'Friend request sent.');}}><label>Username<input className="ui-input" name="username" required pattern="[a-z0-9_]{3,24}" placeholder="Their username"/></label><button className="ui-button ui-button--primary" disabled={busy}>Send request</button></form></div>
+        {!!data.invitations.length && <div className="account-panel"><h2>Room invitations</h2>{data.invitations.map((invite:any)=><div className="account-row" key={invite.id}><div><strong>{invite.display_name}</strong><small>Invited you to a private match</small></div><Link className="ui-button ui-button--secondary" href={`/play/ludo?mode=private&room=${invite.room_code}`}>Join room</Link></div>)}</div>}
+        <div className="account-panel"><h2>Your people</h2>{data.friends.length?data.friends.map((friend:any)=><div className="account-row" key={friend.id}><div><strong>{friend.display_name}</strong><small>@{friend.username} · {friend.accepted?friend.online?'Online':'Offline':friend.incoming?'Wants to be friends':'Request sent'}</small></div><div className="account-actions">{!friend.accepted && friend.incoming && <button disabled={busy} onClick={()=>act('friends/respond',{id:friend.id,accept:true},'Friend added.')}>Accept</button>}{friend.accepted && <button disabled={busy} onClick={()=>{const code=window.prompt('Enter your private room code');if(code) void act('invite',{id:friend.id,code:code.trim().toUpperCase()},'Invitation sent.');}}>Invite</button>}<button disabled={busy} onClick={()=>act('friends/respond',{id:friend.id,accept:false},'Removed.')}>{friend.accepted?'Remove':'Dismiss'}</button><button disabled={busy} onClick={()=>act('block',{id:friend.id,blocked:true},'Player blocked.')}>Block</button></div></div>):<p className="account-empty">No friends yet. Send a request to someone you play with.</p>}</div>
+        {!!data.blocks.length && <div className="account-panel"><h2>Blocked players</h2>{data.blocks.map((player:any)=><div className="account-row" key={player.id}><strong>@{player.username}</strong><div className="account-actions"><button disabled={busy} onClick={()=>act('block',{id:player.id,blocked:false},'Player unblocked.')}>Unblock</button></div></div>)}</div>}
+      </>}
+      {section==='history' && <div className="account-panel"><h2>Recent matches</h2>{data.matches.length?<table className="account-table"><thead><tr><th>Game</th><th>Date</th><th>Players</th><th>Result</th></tr></thead><tbody>{data.matches.map((match:any)=><tr key={match.id}><td>{match.game}</td><td>{new Date(match.started_at).toLocaleDateString()}</td><td>{match.players}</td><td>{match.place?`#${match.place}`:match.finished_at?'Left match':'In progress'}</td></tr>)}</tbody></table>:<p className="account-empty">Your next online match starts this story. Local practice games stay on your device.</p>}</div>}
+      {section==='settings' && <>
+        <div className="account-panel"><h2>Play your way</h2><form className="account-form" onSubmit={event=>{const form=formData(event);void act('settings',{sound:form.sound==='on',invitations:form.invitations==='on'});localStorage.setItem('broplay-sound',String(form.sound==='on'));}}><label className="account-toggle"><input type="checkbox" name="sound" defaultChecked={data.sound}/>Game sounds</label><label className="account-toggle"><input type="checkbox" name="invitations" defaultChecked={data.invitations}/>Allow invitations from friends</label><button className="ui-button ui-button--secondary" disabled={busy}>Save preferences</button></form></div>
+        <div className="account-panel"><h2>Change password</h2><form className="account-form" onSubmit={event=>{void act('password',formData(event),'Password changed. Other sessions have been signed out.');}}><label>Current password<input className="ui-input" name="current" type="password" autoComplete="current-password" required maxLength={128}/></label><label>New password<input className="ui-input" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required/></label><button className="ui-button ui-button--secondary" disabled={busy}>Update password</button></form></div>
+        <details className="account-panel account-danger"><summary>Delete your account</summary><p>This permanently removes your profile, friends, and sessions. Match results remain anonymized. This cannot be undone.</p><form className="account-form" onSubmit={async event=>{const form=formData(event);if(window.confirm('Permanently delete your Bro Play account?') && await act('delete-account',form)) window.location.assign('/');}}><label>Current password<input className="ui-input" name="password" type="password" autoComplete="current-password" required/></label><label>Type DELETE to confirm<input className="ui-input" name="confirmation" pattern="DELETE" required/></label><button className="ui-button" disabled={busy}>Delete account permanently</button></form></details>
+      </>}
+      {section==='admin' && user.role==='admin' && <>
+        <div className="account-panel"><h2>Server activity</h2><p>Database connected · Uptime {Math.floor(data.health.uptime/60)} minutes · {data.rooms.length} active rooms</p>{data.rooms.map((room:any)=><div className="account-row" key={room.code}><strong>{room.code}</strong><small>{room.players} players · {room.phase}</small></div>)}</div>
+        <div className="account-panel"><h2>Players</h2><form className="account-form account-inline-form" onSubmit={async event=>{const form=formData(event);try{setData(await request('admin?search='+encodeURIComponent(String(form.search))));}catch(error){setError((error as Error).message);}}}><label>Find a username<input className="ui-input" name="search" maxLength={100}/></label><button className="ui-button ui-button--secondary">Search</button></form>{data.users.map((player:any)=><div className="account-row" key={player.id}><div><strong>@{player.username}</strong><small>{player.email} · {player.suspended?'Suspended':'Active'}</small></div><div className="account-actions"><button disabled={busy} onClick={()=>{const reason=window.prompt('Reason for this action (at least 5 characters)');if(reason) void act('admin/moderate',{id:player.id,action:player.suspended?'restore':'suspend',reason});}}>{player.suspended?'Restore':'Suspend'}</button></div></div>)}</div>
+        <div className="account-panel"><h2>Open reports</h2>{data.reports.length?data.reports.map((report:any)=><div className="account-row" key={report.id}><div><strong>{report.reason}</strong><small>{new Date(report.created_at).toLocaleString()}</small></div><div className="account-actions">{report.message_id && <button disabled={busy} onClick={()=>act('admin/moderate',{id:report.message_id,action:'hide',reason:'Message hidden after report review'})}>Hide message</button>}<button disabled={busy} onClick={()=>act('admin/moderate',{id:report.id,action:'resolve',reason:'Report reviewed by administrator'})}>Resolve</button></div></div>):<p>No open reports.</p>}</div>
+        <div className="account-panel"><h2>Recent matches</h2>{data.matches.length?data.matches.map((match:any)=><div className="account-row" key={match.id}><strong>{match.room_code}</strong><small>{new Date(match.started_at).toLocaleString()} · {match.finished_at?'Finished':'In progress'}</small></div>):<p>No online matches yet.</p>}</div>
+        <div className="account-panel"><h2>Audit log</h2>{data.audit.length?data.audit.map((entry:any)=><div className="account-row" key={entry.id}><div><strong>{entry.action}</strong><small>{entry.detail.reason}</small></div><small>{new Date(entry.created_at).toLocaleString()}</small></div>):<p>No administrative changes yet.</p>}</div>
+      </>}
+      </>}
+    </section></main></div>;
+}

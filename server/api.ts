@@ -1,0 +1,203 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import sharp from 'sharp';
+import { Accounts, HttpError, tokenHash } from './accounts';
+
+const email = z.string().trim().toLowerCase().email().max(254);
+const password = z.string().min(12).max(128);
+const username = z.string().trim().toLowerCase().regex(/^[a-z0-9_]{3,24}$/);
+const token = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const id = z.string().uuid();
+export function sessionCookie(req: IncomingMessage) {
+  return req.headers.cookie?.split(';').map(part=>part.trim()).find(part=>part.startsWith('broplay_session='))?.slice(16);
+}
+async function body(req: IncomingMessage) {
+  if (!req.headers['content-type']?.startsWith('application/json')) throw new HttpError(415,'JSON is required.');
+  let text = '';
+  for await (const chunk of req) {
+    text += chunk.toString();
+    if (text.length>400_000) throw new HttpError(413,'Request is too large.');
+  }
+  try { return JSON.parse(text); } catch { throw new HttpError(400,'Invalid JSON.'); }
+}
+
+export function api(accounts: Accounts, origin: string, live: { rooms: () => unknown[]; online: (id: string) => boolean; revoke: (id: string) => void }) {
+  const db = accounts.db;
+  return async (req: IncomingMessage, res: ServerResponse) => {
+    const url = new URL(req.url ?? '/',origin);
+    const route = url.pathname.replace(/^\/api\//,'');
+    const write = req.method === 'POST';
+    const json = (data: unknown, status = 200) => { res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}); res.end(JSON.stringify(data)); };
+    const cookie = (value: string) => res.setHeader('Set-Cookie',`broplay_session=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${value ? 2592000 : 0}${origin.startsWith('https:') ? '; Secure' : ''}`);
+    try {
+      if (!['GET','POST'].includes(req.method ?? '')) throw new HttpError(405,'Method not allowed.');
+      // Every mutation requires an exact trusted Origin and a non-simple header.
+      if (write && (req.headers.origin !== origin || req.headers['x-broplay-request'] !== '1')) throw new HttpError(403,'Request origin is not trusted.');
+      const address = process.env.TRUST_PROXY === '1' ? String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress).split(',').at(-1)!.trim() : req.socket.remoteAddress ?? 'unknown';
+      await accounts.rate(`http:${address}`,180,60);
+      const data = write ? await body(req) : {};
+      const session = sessionCookie(req);
+      if (route === 'config' && !write) return json({accounts:true,email:accounts.mailEnabled});
+      if (['register','login','forgot-password','reset-password','verify-email'].includes(route) && write) {
+        await accounts.rate(`auth:${address}`,15,900);
+        if (route === 'register') {
+          const input = z.object({email,username,password,name:z.string().trim().min(1).max(24)}).parse(data);
+          const result = await accounts.register(input.email,input.username,input.password,input.name);
+          cookie(result.session); return json({ok:true,verificationSent:result.verificationSent},201);
+        }
+        if (route === 'login') {
+          const input=z.object({email,password:z.string().min(1).max(128)}).parse(data);
+          await accounts.rate(`login:${tokenHash(input.email)}`,10,900);
+          cookie(await accounts.login(input.email,input.password)); return json({ok:true});
+        }
+        if (route === 'forgot-password') { await accounts.forgot(z.object({email}).parse(data).email); return json({ok:true}); }
+        if (route === 'reset-password') { const input=z.object({token,password}).parse(data); await accounts.consumeToken(input.token,'reset',input.password); cookie(''); return json({ok:true}); }
+        await accounts.consumeToken(z.object({token}).parse(data).token,'verify'); return json({ok:true});
+      }
+      const user = await accounts.session(session);
+      if (route === 'me' && !write) return json({user});
+      if (!user) throw new HttpError(401,'Sign in to continue.');
+      if (route === 'logout' && write) { await db.query('DELETE FROM sessions WHERE token_hash=$1',[tokenHash(session!)]); cookie(''); live.revoke(user.id); return json({ok:true}); }
+      if (route === 'verification' && write) { await accounts.sendToken(user.id,user.email,'verify'); return json({ok:true}); }
+      if (route === 'password' && write) {
+        const input=z.object({current:z.string().max(128),password}).parse(data);
+        cookie(await accounts.changePassword(user.id,input.current,input.password)); live.revoke(user.id); return json({ok:true});
+      }
+      if (route === 'delete-account' && write) {
+        const input=z.object({password:z.string().max(128),confirmation:z.literal('DELETE')}).parse(data);
+        await db.transaction(async sql=>{
+          await sql.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[user.id]);
+          await accounts.checkPassword(user.id,input.password,sql);
+          await sql.query("UPDATE match_participants SET name='Deleted player' WHERE user_id=$1",[user.id]);
+          await sql.query("UPDATE chat_messages SET body='[deleted]',hidden=true WHERE user_id=$1",[user.id]);
+          await sql.query('DELETE FROM users WHERE id=$1',[user.id]);
+        });
+        cookie(''); live.revoke(user.id); return json({ok:true});
+      }
+      if (route === 'profile') {
+        if(write) {
+          const input=z.object({name:z.string().trim().min(1).max(24),bio:z.string().trim().max(160),avatar:z.enum(['orbit','dice','bolt','crown','leaf','star']).optional()}).parse(data);
+          await db.query('UPDATE profiles SET display_name=$1,bio=$2,avatar=COALESCE($3,avatar) WHERE user_id=$4',[input.name,input.bio,input.avatar ?? null,user.id]);
+          return json({ok:true});
+        }
+        const {rows}=await db.query('SELECT played,won FROM player_statistics WHERE user_id=$1',[user.id]);
+        return json({user,statistics:rows[0] ?? {played:0,won:0}});
+      }
+      if(route==='avatar' && write) {
+        await accounts.rate(`avatar:${user.id}`,10,3600);
+        const input=z.object({image:z.string().max(350_000).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/)}).parse(data);
+        try {
+          const image=await sharp(Buffer.from(input.image.split(',')[1],'base64'),{limitInputPixels:16_000_000,animated:false})
+            .rotate().resize(128,128,{fit:'cover'}).webp({quality:80}).toBuffer();
+          await db.query('UPDATE profiles SET avatar=$1 WHERE user_id=$2',[`data:image/webp;base64,${image.toString('base64')}`,user.id]);
+        } catch {throw new HttpError(400,'Choose a valid PNG, JPEG, or WebP image under 250 KB.');}
+        return json({ok:true});
+      }
+      if (route === 'settings') {
+        if (write) {
+          const input=z.object({sound:z.boolean(),invitations:z.boolean()}).parse(data);
+          await db.query('UPDATE preferences SET sound=$1,invitations=$2 WHERE user_id=$3',[input.sound,input.invitations,user.id]);
+        }
+        return json((await db.query('SELECT sound,invitations FROM preferences WHERE user_id=$1',[user.id])).rows[0]);
+      }
+      if (route === 'history' && !write) {
+        return json({matches:(await db.query(`SELECT m.id,m.started_at,m.finished_at,g.name AS game,r.place,
+          (SELECT count(*)::integer FROM match_participants WHERE match_id=m.id) AS players
+          FROM match_participants p JOIN matches m ON m.id=p.match_id JOIN games g ON g.id=m.game_id
+          LEFT JOIN match_results r ON r.match_id=p.match_id AND r.player_id=p.player_id
+          WHERE p.user_id=$1 ORDER BY m.started_at DESC LIMIT 100`,[user.id])).rows});
+      }
+      if (route === 'friends' && !write) {
+        const {rows}=await db.query(`SELECT u.id,u.username,p.display_name,p.avatar,f.accepted,(f.recipient=$1) AS incoming
+          FROM friendships f JOIN users u ON u.id=CASE WHEN f.sender=$1 THEN f.recipient ELSE f.sender END
+          JOIN profiles p ON p.user_id=u.id WHERE f.sender=$1 OR f.recipient=$1`,[user.id]);
+        const invites=await db.query(`SELECT i.id,i.room_code,p.display_name FROM invitations i JOIN profiles p ON p.user_id=i.sender
+          WHERE i.recipient=$1 AND i.expires_at>now()`,[user.id]);
+        const blocks=await db.query('SELECT u.id,u.username FROM blocks b JOIN users u ON u.id=b.target WHERE b.owner=$1',[user.id]);
+        return json({friends:rows.map(friend=>({...friend,online:friend.accepted && live.online(friend.id)})),invitations:invites.rows,blocks:blocks.rows});
+      }
+      if (route === 'friends/request' && write) {
+        if (!user.verified_at) throw new HttpError(403,'Verify your email before sending friend requests.');
+        await accounts.rate(`friend:${user.id}`,20,3600);
+        const input=z.object({username}).parse(data);
+        const target=(await db.query('SELECT id FROM users WHERE username=$1 AND NOT suspended',[input.username])).rows[0];
+        if (!target || target.id===user.id) throw new HttpError(400,'Player is unavailable.');
+        await db.transaction(async sql=>{
+          const blocked=await sql.query('SELECT 1 FROM blocks WHERE (owner=$1 AND target=$2) OR (owner=$2 AND target=$1)',[user.id,target.id]);
+          if(blocked.rows.length) throw new HttpError(400,'Player is unavailable.');
+          await sql.query('INSERT INTO friendships(sender,recipient) VALUES($1,$2) ON CONFLICT DO NOTHING',[user.id,target.id]);
+        });
+        return json({ok:true});
+      }
+      if (route === 'friends/respond' && write) {
+        const input=z.object({id,accept:z.boolean()}).parse(data);
+        if(input.accept) await db.query('UPDATE friendships SET accepted=true WHERE sender=$1 AND recipient=$2',[input.id,user.id]);
+        else await db.query('DELETE FROM friendships WHERE (sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)',[input.id,user.id]);
+        return json({ok:true});
+      }
+      if (route === 'block' && write) {
+        const input=z.object({id,blocked:z.boolean()}).parse(data);
+        if(input.id===user.id) throw new HttpError(400,'Choose another player.');
+        await db.transaction(async sql=>{
+          if(input.blocked) {
+            await sql.query('INSERT INTO blocks(owner,target) VALUES($1,$2) ON CONFLICT DO NOTHING',[user.id,input.id]);
+            await sql.query('DELETE FROM friendships WHERE (sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)',[user.id,input.id]);
+            await sql.query('DELETE FROM invitations WHERE (sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)',[user.id,input.id]);
+          } else await sql.query('DELETE FROM blocks WHERE owner=$1 AND target=$2',[user.id,input.id]);
+        });
+        return json({ok:true});
+      }
+      if (route === 'invite' && write) {
+        const input=z.object({id,code:z.string().regex(/^[A-F0-9]{10}$/)}).parse(data);
+        await accounts.rate(`invite:${user.id}`,20,600);
+        const result=await db.query(`INSERT INTO invitations(id,sender,recipient,room_code)
+          SELECT $1,$2,$3,$4 WHERE EXISTS(SELECT 1 FROM friendships WHERE accepted AND ((sender=$2 AND recipient=$3) OR (sender=$3 AND recipient=$2)))
+          AND EXISTS(SELECT 1 FROM room_players WHERE room_code=$4 AND user_id=$2)
+          AND EXISTS(SELECT 1 FROM preferences WHERE user_id=$3 AND invitations)
+          ON CONFLICT(sender,recipient,room_code) DO UPDATE SET expires_at=now()+interval '15 minutes' RETURNING id`,[randomUUID(),user.id,input.id,input.code]);
+        if (!result.rows.length) throw new HttpError(400,'Invitation could not be sent.');
+        return json({ok:true});
+      }
+      if (route === 'report' && write) {
+        const input=z.object({target:id.optional(),messageId:id.optional(),reason:z.string().trim().min(5).max(500)}).parse(data);
+        await accounts.rate(`report:${user.id}`,5,3600);
+        await db.query('INSERT INTO reports(id,reporter,target,message_id,reason) VALUES($1,$2,$3,$4,$5)',[randomUUID(),user.id,input.target ?? null,input.messageId ?? null,input.reason]);
+        return json({ok:true});
+      }
+      if (route.startsWith('admin')) {
+        if(user.role!=='admin') throw new HttpError(403,'Administrator access is required.');
+        if(route==='admin' && !write) {
+          const search=(url.searchParams.get('search') ?? '').slice(0,100);
+          const users=await db.query('SELECT id,username,email,verified_at,suspended,created_at FROM users WHERE username ILIKE $1 ORDER BY created_at DESC LIMIT 50',[`%${search}%`]);
+          const reports=await db.query('SELECT * FROM reports WHERE NOT resolved ORDER BY created_at DESC LIMIT 50');
+          const audit=await db.query('SELECT * FROM admin_audit ORDER BY created_at DESC LIMIT 50');
+          const matches=await db.query('SELECT * FROM matches ORDER BY started_at DESC LIMIT 50');
+          return json({users:users.rows,reports:reports.rows,audit:audit.rows,matches:matches.rows,rooms:live.rooms(),health:{ok:true,uptime:Math.floor(process.uptime())}});
+        }
+        if(route==='admin/moderate' && write) {
+          const input=z.object({id,action:z.enum(['suspend','restore','resolve','hide']),reason:z.string().trim().min(5).max(500)}).parse(data);
+          if(input.id===user.id) throw new HttpError(400,'You cannot moderate your own account.');
+          await db.transaction(async sql=>{
+            if(['suspend','restore'].includes(input.action)) {
+              const changed=await sql.query("UPDATE users SET suspended=$1 WHERE id=$2 AND role<>'admin' RETURNING id",[input.action==='suspend',input.id]);
+              if(!changed.rows.length) throw new HttpError(400,'Player cannot be moderated.');
+              if(input.action==='suspend') await sql.query('DELETE FROM sessions WHERE user_id=$1',[input.id]);
+              await sql.query('INSERT INTO moderation_actions(id,actor,target,action,reason) VALUES($1,$2,$3,$4,$5)',[randomUUID(),user.id,input.id,input.action,input.reason]);
+            } else if(input.action==='resolve') await sql.query('UPDATE reports SET resolved=true WHERE id=$1',[input.id]);
+            else await sql.query('UPDATE chat_messages SET hidden=true WHERE id=$1',[input.id]);
+            await sql.query('INSERT INTO admin_audit(id,actor,action,detail) VALUES($1,$2,$3,$4)',[randomUUID(),user.id,input.action,JSON.stringify({target:input.id,reason:input.reason})]);
+          });
+          if(input.action==='suspend') live.revoke(input.id);
+          return json({ok:true});
+        }
+      }
+      throw new HttpError(404,'Endpoint not found.');
+    } catch(error) {
+      if(error instanceof z.ZodError) return json({error:'Check the fields and try again.'},400);
+      if(error instanceof HttpError) return json({error:error.message},error.status);
+      console.error('API request failed', {route,code:(error as {code?:string}).code});
+      return json({error:'Something went wrong. Please try again.'},500);
+    }
+  };
+}

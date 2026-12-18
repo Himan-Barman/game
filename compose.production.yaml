@@ -29,8 +29,16 @@ services:
     environment:
       ALLOWED_ORIGIN: https://smartcampuss.online
       DATA_FILE: /data/game-state.json
+      NODE_ENV: production
+      DATABASE_URL: postgresql://broplay:${DATABASE_PASSWORD:?Set DATABASE_PASSWORD in the private host environment}@database:5432/broplay
+      TRUST_PROXY: "1"
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       RESEND_FROM: ${RESEND_FROM:-}
+      TURN_URL: ${TURN_URL:-}
+      TURN_SECRET: ${TURN_SECRET:-}
+    depends_on:
+      database:
+        condition: service_healthy
     volumes:
       - game_data:/data
     healthcheck:
@@ -39,7 +47,24 @@ services:
       timeout: 5s
       retries: 3
     restart: unless-stopped
+  database:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      APP_PASSWORD: ${DATABASE_PASSWORD:?Set DATABASE_PASSWORD in the private host environment}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the private host environment}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./deploy/init-db.sh:/docker-entrypoint-initdb.d/01-broplay.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U broplay -d broplay"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
 volumes:
+  postgres_data:
   game_data:
   certificates:
   caddy_config:

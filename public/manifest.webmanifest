@@ -4,7 +4,7 @@
   "description": "Hey bro, let's play Ludo.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0b111e",
-  "theme_color": "#0b111e",
+  "background_color": "#0b0c0e",
+  "theme_color": "#0b0c0e",
   "icons": [{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]
 }

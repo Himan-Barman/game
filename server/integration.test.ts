@@ -32,6 +32,23 @@ beforeAll(async()=>{
 afterAll(()=>{for(const ws of clients)ws.close();server?.kill();});
 
 describe('authoritative room server',()=>{
+  for(const count of [2,3,4,6]) it(`matches ${count} independent clients into one public game`,async()=>{
+    const players=[];
+    for(let index=0;index<count;index++) players.push(await connect(`Public ${count}-${index}`));
+    const started=players.map(player=>waitMessage(player.ws,data=>data.type==='room' && data.state?.phase==='roll'));
+    for(const player of players) send(player.ws,{type:'find',capacity:count});
+    const views=await Promise.all(started);
+    expect(new Set(views.map(view=>view.code)).size).toBe(1);
+    expect(views.every(view=>view.state.players.length===count)).toBe(true);
+    const actor=players.find(player=>player.guest.id===views[0].state.players[0].id)!;
+    const actionId=crypto.randomUUID();
+    const ack=waitMessage(actor.ws,data=>data.type==='ack' && data.actionId===actionId);
+    send(actor.ws,{type:'roll',actionId,version:0});
+    const first=await ack;
+    const duplicate=waitMessage(actor.ws,data=>data.type==='ack' && data.actionId===actionId);
+    send(actor.ws,{type:'roll',actionId,version:0});
+    expect((await duplicate).version).toBe(first.version);
+  });
   it('creates a room, synchronizes two players, and rejects the wrong turn',async()=>{
     const a=await connect('Ada');const b=await connect('Ben');
     const created=waitMessage(a.ws,d=>d.type==='room'&&d.members.length===1);

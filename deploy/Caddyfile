@@ -1,4 +1,13 @@
 smartcampuss.online {
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+		Permissions-Policy "camera=(), microphone=(self), geolocation=()"
+	}
+	handle /api/* {
+		reverse_proxy game:2567
+	}
 	handle /ws {
 		reverse_proxy game:2567
 	}

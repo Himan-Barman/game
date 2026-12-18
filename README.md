@@ -1,59 +1,15 @@
 # Bro Play
 
-**Hey bro, let’s play.** An original, responsive Ludo site with local, computer and genuine server-authoritative online matches.
+Bro Play is a Ludo gaming platform with a charcoal-black design, 2?6 player local and computer modes, online rooms, real accounts, match history, text chat, and opt-in WebRTC voice.
 
-## Run locally
+## Local setup
 
-Requires Node.js 20.9 or newer.
+Use Node.js 24 LTS. Run `npm ci`, copy `.env.example` to `.env.local`, then run `npm run dev` and `npm run server` in separate terminals. The example uses a persistent embedded PostgreSQL database under `data/` for local development. Production uses the PostgreSQL container in `compose.production.yaml`.
 
-```powershell
-npm ci
-Copy-Item .env.example .env.local
-npm run dev
-```
+Accounts, friends, history, and administration require the game server and database. Local and computer matches work without them. Email verification and password reset require a verified Resend sender and key. TURN configuration is needed for reliable voice across restrictive networks.
 
-In a second terminal:
+## Checks
 
-```powershell
-npm run server
-```
+Run `npm run typecheck`, `npm test`, `npm run build`, and `python tests/browser-smoke.py`. The browser test uses two isolated Chrome contexts and a development database; do not run it against production.
 
-Open <http://localhost:3000>. Computer and local play run without the game server. For online play, use two browser contexts; create a private room and share its code or have both choose the same public player count. `NEXT_PUBLIC_GAME_SERVER_URL` defaults to `ws://localhost:2567` for development.
-
-## Verify
-
-```powershell
-npm run typecheck
-npm test
-npm run build
-```
-
-The tests cover 2–6 player paths, major classic rules and a two-client authoritative room flow. Browser layout and physical device testing remain manual.
-
-## Architecture
-
-```mermaid
-flowchart TD
-  Browser[Desktop and mobile Next.js PWA] -->|roll and move intentions| WS[Node WebSocket game server]
-  Browser -->|local and computer games| Rules[Pure Ludo rules]
-  WS --> Rules
-  WS -->|optional snapshots| Disk[Persistent EBS volume]
-```
-
-The browser never supplies online dice results or token positions. The server verifies identities, action IDs, versions and turns. The same pure rules module drives local and online games. Room chat is text-only, kept in a bounded in-memory list and optional room snapshot. Unregistered guests are identified by random server-issued credentials stored in that browser. Match data in `DATA_FILE` is not encrypted; protect the EBS volume and its backups. This is suitable for a small test deployment, not a multi-node production service.
-
-See [rules](docs/RULES.md), [design system](docs/DESIGN_SYSTEM.md), [roadmap](docs/ROADMAP.md) and [AWS deployment](docs/DEPLOY_AWS.md).
-
-## Implementation status
-
-| Capability | Status |
-| --- | --- |
-| 2–6 player Ludo, four-seat and six-seat boards | Working, unit tested |
-| Local pass-and-play and three bot difficulties | Working |
-| Online public matching by player count, private codes, guest reconnect, server dice, timed turns | Working on one server process; two-client integration tested |
-| Text chat | Working in rooms; basic rate and length limits |
-| Restart recovery | Optional single-node disk snapshots when `DATA_FILE` is set |
-| PWA install and cached local resources | Implemented; device-specific offline behavior unverified |
-| PostgreSQL, Redis, accounts, rankings, friends, voice, moderation, other games | Future milestones |
-
-No voice connection or online activity count is fabricated. Online play needs a live server and internet access. Room snapshots are not a substitute for a database or comprehensive audit log.
+The authoritative WebSocket server uses one game process. Do not add game replicas without room ownership and routing. Details are in [API](docs/API.md), [upgrade status](docs/PLATFORM_UPGRADE.md), [service configuration](docs/SERVICES.md), and [deployment](docs/DEPLOY_AWS.md).

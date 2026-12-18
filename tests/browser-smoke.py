@@ -1,0 +1,98 @@
+"""Run with the dev web + game servers and DEV_DATABASE_DIR configured.
+Uses isolated test contexts, never an existing signed-in browser profile.
+Requires: pip install playwright; Chrome installed.
+"""
+import json
+import os
+import time
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+BASE=os.environ.get('TEST_ORIGIN','http://localhost:3000')
+shots=Path('data/screenshots')
+shots.mkdir(parents=True,exist_ok=True)
+suffix=str(int(time.time()))
+errors=[]
+
+def register(page,number):
+    page.goto(BASE+'/register')
+    page.get_by_label('Display name',exact=True).fill('Player '+str(number))
+    page.get_by_label('Username',exact=True).fill('qa_'+suffix+'_'+str(number))
+    page.get_by_label('Email',exact=True).fill('qa'+suffix+str(number)+'@example.com')
+    page.get_by_label('Password',exact=True).fill('Test only password 2026!')
+    page.get_by_role('button',name='Create account',exact=True).click()
+    page.wait_for_url('**/profile')
+    expect(page.get_by_role('heading',name='Player '+str(number),exact=True)).to_be_visible()
+    cookies=page.context.cookies()
+    assert next(cookie for cookie in cookies if cookie['name']=='broplay_session')['httpOnly']
+
+with sync_playwright() as p:
+    browser=p.chromium.launch(channel='chrome',headless=True,args=[
+        '--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream',
+        '--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader',
+    ])
+    contexts=[browser.new_context(viewport={'width':1440,'height':900},permissions=['microphone']) for _ in range(2)]
+    pages=[context.new_page() for context in contexts]
+    frames=[[],[]]
+    for index,page in enumerate(pages):
+        page.on('pageerror',lambda error:errors.append(str(error)))
+        def socket_open(socket,index=index):
+            def received(payload):
+                try: frames[index].append(json.loads(payload))
+                except (ValueError,TypeError): pass
+            socket.on('framereceived',received)
+        page.on('websocket',socket_open)
+        register(page,index+1)
+    a,b=pages
+    a.screenshot(path=str(shots/'profile.png'))
+    a.goto(BASE+'/play/ludo?mode=private')
+    a.get_by_role('button',name='2',exact=True).click()
+    a.get_by_role('button',name='Create room',exact=True).click()
+    code=a.locator('.room-invite strong').inner_text()
+    b.goto(BASE+'/play/ludo?mode=private&room='+code)
+    b.get_by_role('button',name='ready',exact=False).click()
+    a.get_by_role('button',name='Start match',exact=False).click()
+    for page in pages: page.wait_for_selector('.board-stage')
+    a.get_by_label('Chat message',exact=True).fill('Browser integration hello')
+    a.get_by_role('button',name='Send message',exact=True).click()
+    expect(b.get_by_text('Browser integration hello',exact=True)).to_be_visible()
+    a.get_by_role('button',name='Roll dice',exact=False).click()
+    a.wait_for_selector('.physics-dice canvas')
+    a.wait_for_timeout(650)
+    a.screenshot(path=str(shots/'dice.png'))
+    a.wait_for_selector('.dice-roll-overlay',state='hidden',timeout=12000)
+    state_a=[frame['state'] for frame in frames[0] if frame.get('state')][-1]
+    state_b=[frame['state'] for frame in frames[1] if frame.get('state')][-1]
+    assert state_a==state_b,'Independent clients diverged'
+    assert state_a['lastRoll']['value'] in range(1,7)
+    for page in pages:
+        page.locator('.voice-panel summary').click()
+        page.get_by_role('button',name='Enable microphone').click()
+    for page in pages: expect(page.get_by_text('2 connected',exact=True)).to_be_visible(timeout=20000)
+    a.get_by_role('button',name='Mute',exact=True).click()
+    expect(a.get_by_role('button',name='Unmute',exact=True)).to_be_visible()
+    a.get_by_label('Push to talk',exact=True).check()
+    expect(a.get_by_role('button',name='Hold to speak')).to_be_visible()
+    b.reload()
+    b.wait_for_selector('.board-stage')
+    expect(b.get_by_text('Microphone off',exact=True)).to_be_visible()
+    assert [frame for frame in frames[1] if frame.get('type')=='welcome'][-1]['name']=='Player 2'
+    a.goto(BASE+'/settings')
+    expect(a.get_by_role('heading',name='Settings',exact=True)).to_be_visible()
+    a.get_by_label('Current password',exact=True).first.fill('Test only password 2026!')
+    a.get_by_label('New password',exact=True).fill('Changed test password 2026!')
+    a.get_by_role('button',name='Update password',exact=True).click()
+    expect(a.get_by_text('Password changed. Other sessions have been signed out.',exact=True)).to_be_visible()
+    for width,height in [(1440,900),(390,844),(360,640),(844,390)]:
+        a.set_viewport_size({'width':width,'height':height})
+        a.goto(BASE+'/play/ludo?mode=local')
+        assert not a.evaluate('document.documentElement.scrollHeight>innerHeight || document.documentElement.scrollWidth>innerWidth')
+        if not a.get_by_role('button',name='Start game',exact=False).is_visible():
+            a.get_by_role('button',name='Continue',exact=False).click()
+        a.get_by_role('button',name='Start game',exact=False).click()
+        a.wait_for_selector('.board-stage')
+        assert not a.evaluate('document.documentElement.scrollHeight>innerHeight || document.documentElement.scrollWidth>innerWidth')
+        a.screenshot(path=str(shots/f'game-{width}.png'))
+    assert not errors,errors
+    browser.close()
+    print(json.dumps({'passed':True,'checks':['registration','HttpOnly sessions','private room','independent clients','text chat','authoritative dice','WebGL animation','WebRTC peers','mute','push-to-talk','reconnect','password change','desktop and mobile overflow'],'consoleErrors':errors}))

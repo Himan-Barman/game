@@ -1,3 +1,6 @@
+'use client';
+
+import { AnimatedToken } from './game/AnimatedToken';
 import { COLORS, finishStep, globalSquare, isSafe, legalMoves, PATH4, type LudoState } from '@/lib/ludo';
 
 type Props = { state: LudoState; onToken?: (index: number) => void; activePlayerId?: string; palette?: readonly string[] };
@@ -76,13 +79,9 @@ export function LudoBoard({ state, onToken, activePlayerId, palette = COLORS }: 
     {state.players.flatMap(player => state.tokens[player.id].map((step,index) => {
       const [x,y] = tokenXY(player.seat,step,index);
       const legal = player.id === activePlayerId && valid.includes(index);
-      return <g key={`${player.id}-${index}`} onClick={legal ? () => onToken?.(index) : undefined} className={legal ? 'legal-token' : ''} role={legal?'button':undefined} aria-label={legal?`Move ${player.name} token ${index+1}`:undefined} tabIndex={legal?0:undefined} onKeyDown={legal?(e)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onToken?.(index);}}:undefined}>
-        {legal && <circle cx={x} cy={y} r="24" fill="#fff" opacity=".72" />}
-        <circle cx={x} cy={y+2} r="16" fill="#293548" opacity=".4" />
-        <circle cx={x} cy={y} r="16" fill={palette[player.seat]} stroke="#fff" strokeWidth="3" />
-        <circle cx={x-5} cy={y-5} r="4" fill="#fff" opacity=".75" />
-        <text x={x} y={y+5} textAnchor="middle" fontSize="12" fontWeight="800" fill="#182334">{index+1}</text>
-      </g>;
+      return <AnimatedToken key={`${player.id}-${index}`} x={x} y={y} step={step} finish={finishStep(state)}
+        path={Array.from({length:finishStep(state)+1},(_,point)=>tokenXY(player.seat,point,index))}
+        color={palette[player.seat]} index={index} name={player.name} legal={legal} onMove={()=>onToken?.(index)}/>;
     }))}
   </svg>;
 }

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, Wifi, WifiOff } from 'lucide-react';
+import { useRoomVoice } from '@/components/game/useRoomVoice';
 import { EmailDialog } from '@/components/game/EmailDialog';
 import { GameSetup } from '@/components/game/GameSetup';
 import { MatchView } from '@/components/game/MatchView';
@@ -40,6 +41,9 @@ export default function PlayClient() {
     if (socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(JSON.stringify(message));
   }, []);
 
+  const voice=useRoomVoice(room?.code,guest?.id,send);
+  const voiceRef=useRef(voice);voiceRef.current=voice;
+
   useEffect(() => {
     const timer = window.setInterval(() => setTick(Date.now()), 1000);
     return () => window.clearInterval(timer);
@@ -64,6 +68,7 @@ export default function PlayClient() {
       socket.onmessage = event => {
         let message: Record<string, any>;
         try { message = JSON.parse(event.data); } catch { return; }
+        if(message.type==='voicePeers' || message.type==='voiceSignal') void voiceRef.current.receive(message);
         if (message.type === 'welcome') {
           const identity: Guest = { id: message.id, secret: message.secret, name: message.name };
           setEmailEnabled(message.emailEnabled === true);
@@ -71,7 +76,7 @@ export default function PlayClient() {
           setGuest(identity);
           setName(identity.name);
           setError('');
-          localStorage.setItem('broplay-guest', JSON.stringify(identity));
+          if(!message.accountId) localStorage.setItem('broplay-guest', JSON.stringify(identity));
           const invite = search.get('room');
           if (invite && !inviteJoined.current) {
             inviteJoined.current = true;
@@ -86,8 +91,10 @@ export default function PlayClient() {
         if (message.type === 'left') { setRoom(null); rejoinCode.current = null; setError(''); setChatOpen(false); }
         if (message.type === 'error') setError(message.message);
       };
-      socket.onclose = () => {
+      socket.onclose = event => {
         setConnected(false);
+        voiceRef.current.stop();
+        if(event.code===4001 || event.code===4003) {setError(event.code===4001?'This game is open in another tab.':'Your session has ended. Sign in again to reconnect.');return;}
         if (!closed) retryTimer = setTimeout(connect, Math.min(1000 * 2 ** retries++, 10000));
       };
       socket.onerror = () => setError('The game server is unavailable. Please try again shortly.');
@@ -110,7 +117,7 @@ export default function PlayClient() {
       return previous.phase === 'roll'
         ? roll(previous, 1 + Math.floor(Math.random() * 6))
         : move(previous, chooseBotMove(previous, previous.players[previous.turn].bot!));
-    }), 1150);
+    }), 2250);
     return () => clearTimeout(timer);
   }, [game]);
 
@@ -148,6 +155,6 @@ export default function PlayClient() {
       onClose={() => setEmailOpen(false)} />}
     {!state && !room && <GameSetup mode={mode} count={count} difficulty={difficulty} name={name} roomCode={roomCode} connected={connected} guestReady={Boolean(guest)} error={error} onMode={next => { setMode(next); setError(''); }} onCount={setCount} onDifficulty={setDifficulty} onName={setName} onRoomCode={setRoomCode} onStartLocal={startLocal} onOnlineAction={() => send({ type: mode === 'online' ? 'find' : 'create', capacity: count })} onJoin={() => send({ type: 'join', code: roomCode })} />}
     {!state && room && <RoomLobby room={room} guestId={guest?.id} error={error} onReady={ready => send({ type: 'ready', value: ready })} onAddBot={() => send({ type: 'addBot' })} onStart={() => send({ type: 'start' })} onLeave={() => send({ type: 'leave' })} />}
-    {state && <MatchView state={state} room={room} mode={mode} playerId={playerId} tick={tick} error={error} chatInput={chatInput} chatOpen={chatOpen} onRoll={doRoll} onMove={doMove} onNew={newGame} onLeave={() => send({ type: 'leave' })} onChatInput={setChatInput} onChatSend={sendChat} onChatOpen={setChatOpen} />}
+    {state && <MatchView voice={voice} state={state} room={room} mode={mode} playerId={playerId} tick={tick} error={error} chatInput={chatInput} chatOpen={chatOpen} onRoll={doRoll} onMove={doMove} onNew={newGame} onLeave={() => send({ type: 'leave' })} onChatInput={setChatInput} onChatSend={sendChat} onChatOpen={setChatOpen} />}
   </div>;
 }

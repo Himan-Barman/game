@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LudoState } from '@/lib/ludo';
+import { unlockGameAudio } from '@/lib/game-audio';
 
 export type DiceRollVisual = {
   key: number;
@@ -13,7 +14,6 @@ export function useDiceRollAnimation(lastRoll: LudoState['lastRoll'], onRoll: ()
   const [visual, setVisual] = useState<DiceRollVisual | null>(null);
   const seenRoll = useRef(lastRoll?.sequence ?? null);
   const sequence = useRef(0);
-  const startedAt = useRef(0);
   const pending = useRef(false);
   const settleTimer = useRef<number | null>(null);
   const hideTimer = useRef<number | null>(null);
@@ -29,7 +29,6 @@ export function useDiceRollAnimation(lastRoll: LudoState['lastRoll'], onRoll: ()
   const start = () => {
     clearTimers();
     const key = ++sequence.current;
-    startedAt.current = performance.now();
     setVisual({ key, result: null, stage: 'rolling' });
     fallbackTimer.current = window.setTimeout(() => {
       if (sequence.current !== key) return;
@@ -43,17 +42,21 @@ export function useDiceRollAnimation(lastRoll: LudoState['lastRoll'], onRoll: ()
     const key = sequence.current;
     if (fallbackTimer.current !== null) window.clearTimeout(fallbackTimer.current);
     fallbackTimer.current = null;
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     setVisual({ key, result: value, stage: 'rolling' });
-    const remaining = reducedMotion ? 0 : Math.max(0, 680 - (performance.now() - startedAt.current));
+    // Fail open if the dynamic renderer cannot load. Normal completion comes
+    // from the animation itself, so slow downloads never unlock tokens early.
     settleTimer.current = window.setTimeout(() => {
       if (sequence.current !== key) return;
-      setVisual({ key, result: value, stage: 'landed' });
-      hideTimer.current = window.setTimeout(() => {
-        if (sequence.current === key) setVisual(null);
-      }, reducedMotion ? 200 : 420);
-    }, remaining);
+      setVisual(null);
+    }, 10000);
   };
+
+  const complete = useCallback((key: number) => {
+    if(sequence.current !== key) return;
+    if(settleTimer.current !== null) window.clearTimeout(settleTimer.current);
+    setVisual(previous=>previous?.key===key?{...previous,stage:'landed'}:previous);
+    hideTimer.current=window.setTimeout(()=>{if(sequence.current===key)setVisual(null);},300);
+  },[]);
 
   useEffect(() => {
     if (!lastRoll || lastRoll.sequence === seenRoll.current) return;
@@ -74,10 +77,11 @@ export function useDiceRollAnimation(lastRoll: LudoState['lastRoll'], onRoll: ()
 
   const roll = () => {
     if (pending.current || visual) return;
+    unlockGameAudio();
     pending.current = true;
     start();
     onRoll();
   };
 
-  return { visual, roll, busy: pending.current || visual !== null };
+  return { visual, roll, complete, busy: pending.current || visual !== null };
 }

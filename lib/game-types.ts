@@ -9,7 +9,7 @@ export type Room = {
   host: string;
   members: { id: string; name: string; ready: boolean; bot?: boolean; connected: boolean }[];
   state?: LudoState;
-  chat: { id: string; name: string; text: string; time: number }[];
+  chat: { id: string; playerId?: string; name: string; text: string; time: number }[];
   deadline: number | null;
 };
 
