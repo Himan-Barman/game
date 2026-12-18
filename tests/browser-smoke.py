@@ -24,6 +24,14 @@ def register(page,number):
     page.get_by_label('Confirm password',exact=True).fill('Test only password 2026!')
     page.get_by_role('button',name='Create account',exact=True).click()
     page.wait_for_url('**/profile?setup=1')
+    page.get_by_label('About you',exact=True).fill('Always up for a good game.')
+    page.get_by_role('button',name='Save details',exact=True).click()
+    expect(page.get_by_text('Saved.',exact=True)).to_be_visible()
+    page.get_by_role('tab',name='Avatar',exact=True).click()
+    page.get_by_role('radio',name='crown',exact=True).check()
+    page.get_by_role('button',name='Save avatar',exact=True).click()
+    expect(page.get_by_text('Avatar updated.',exact=True)).to_be_visible()
+    page.get_by_role('tab',name='Overview',exact=True).click()
     expect(page.get_by_role('heading',name='Player '+str(number),exact=True)).to_be_visible()
     cookies=page.context.cookies()
     assert next(cookie for cookie in cookies if cookie['name']=='broplay_session')['httpOnly']
@@ -81,6 +89,7 @@ with sync_playwright() as p:
     assert [frame for frame in frames[1] if frame.get('type')=='welcome'][-1]['name']=='Player 2'
     a.goto(BASE+'/settings')
     expect(a.get_by_role('heading',name='Settings',exact=True)).to_be_visible()
+    a.get_by_role('tab',name='Password',exact=True).click()
     a.get_by_label('Current password',exact=True).first.fill('Test only password 2026!')
     a.get_by_label('New password',exact=True).fill('Changed test password 2026!')
     a.get_by_label('Confirm new password',exact=True).fill('Changed test password 2026!')
@@ -98,4 +107,4 @@ with sync_playwright() as p:
         a.screenshot(path=str(shots/f'game-{width}.png'))
     assert not errors,errors
     browser.close()
-    print(json.dumps({'passed':True,'checks':['registration','HttpOnly sessions','private room','independent clients','text chat','authoritative dice','WebGL animation','WebRTC peers','mute','push-to-talk','reconnect','password change','desktop and mobile overflow'],'consoleErrors':errors}))
+    print(json.dumps({'passed':True,'checks':['registration','profile details and avatar','HttpOnly sessions','private room','independent clients','text chat','authoritative dice','WebGL animation','WebRTC peers','mute','push-to-talk','reconnect','password change','desktop and mobile overflow'],'consoleErrors':errors}))
