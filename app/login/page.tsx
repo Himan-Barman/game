@@ -1,2 +1,4 @@
 import AuthForm from '@/components/account/AuthForm';
-export default function Page() { return <AuthForm mode='login'/>; }
+import { signedInUser } from '@/lib/server-session';
+import { redirect } from 'next/navigation';
+export default async function Page() { if (await signedInUser()) redirect('/home'); return <AuthForm mode='login'/>; }

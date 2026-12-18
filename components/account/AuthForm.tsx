@@ -42,7 +42,7 @@ function ExistingAuthForm({mode}:{mode:ExistingMode}) {
     try {
       if(mode==='reset-password' && passwordValue!==confirmValue) throw new Error('The passwords do not match.');
       await request(mode,mode==='verify-email' && !token?{code:data.code}:{...data,token});
-      if(mode==='login') window.location.assign('/profile');
+      if(mode==='login') window.location.assign('/home');
       else if(mode==='verify-email') window.location.assign('/profile?setup=1');
       else setMessage(mode==='forgot-password' ? 'If an account uses this address, a reset link is on its way.' : 'Password updated. Sign in with your new password.');
     } catch(error) {setError((error as Error).message);} finally {setBusy(false);}

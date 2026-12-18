@@ -3,6 +3,8 @@ import { ArrowUpRight, Bot, Globe2, LockKeyhole, Users } from 'lucide-react';
 import { Brand, ButtonLink } from '@/components/ui';
 import { HeroArtwork } from '@/components/HeroArtwork';
 import './home.css';
+import { signedInUser } from '@/lib/server-session';
+import { redirect } from 'next/navigation';
 
 const modes = [
   { mode: 'online', icon: Globe2, title: 'Find a match', note: 'Play with people online' },
@@ -11,7 +13,8 @@ const modes = [
   { mode: 'local', icon: Users, title: 'Pass & play', note: 'Share a screen together' },
 ];
 
-export default function Home() {
+export default async function Home() {
+  if (await signedInUser()) redirect('/home');
   return <div className="play-home">
     <header className="home-nav container"><Brand /><nav aria-label="Main navigation"><a href="#play">Play</a><Link href="/games">Games</Link><a href="#rules">Rules</a><Link href="/profile">Your profile</Link></nav><div className="home-nav__actions"><Link href="/login" className="home-signin">Sign in</Link><ButtonLink href="/register" variant="secondary">Create account</ButtonLink></div></header>
     <main className="container">

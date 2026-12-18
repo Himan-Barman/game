@@ -141,6 +141,25 @@ export function api(accounts: Accounts, origin: string, live: { rooms: () => unk
           LEFT JOIN match_results r ON r.match_id=p.match_id AND r.player_id=p.player_id
           WHERE p.user_id=$1 ORDER BY m.started_at DESC LIMIT 100`,[user.id])).rows});
       }
+      if (route === 'chats' && !write) {
+        const rooms = (await db.query(`SELECT c.room_code, max(c.created_at) AS last_message_at,
+            (array_agg(c.body ORDER BY c.created_at DESC))[1] AS preview,
+            count(*)::integer AS message_count
+          FROM chat_messages c WHERE NOT c.hidden AND (
+            EXISTS (SELECT 1 FROM room_players rp WHERE rp.room_code=c.room_code AND rp.user_id=$1)
+            OR EXISTS (SELECT 1 FROM matches m JOIN match_participants mp ON mp.match_id=m.id
+              WHERE m.room_code=c.room_code AND mp.user_id=$1))
+          GROUP BY c.room_code ORDER BY last_message_at DESC LIMIT 20`,[user.id])).rows;
+        const selected = url.searchParams.get('room') ?? rooms[0]?.room_code;
+        if (selected && !rooms.some(room=>room.room_code===selected)) throw new HttpError(403,'This conversation is not available.');
+        const messages = selected ? (await db.query(`SELECT c.id,c.body,c.created_at,c.user_id=$2 AS mine,
+          COALESCE(p.display_name,mp.name,'Player') AS sender
+          FROM chat_messages c LEFT JOIN profiles p ON p.user_id=c.user_id
+          LEFT JOIN LATERAL (SELECT mp.name FROM matches m JOIN match_participants mp ON mp.match_id=m.id
+            WHERE m.room_code=c.room_code AND mp.player_id=c.player_id LIMIT 1) mp ON true
+          WHERE c.room_code=$1 AND NOT c.hidden ORDER BY c.created_at DESC LIMIT 100`,[selected,user.id])).rows.reverse() : [];
+        return json({rooms,messages,selected: selected ?? null});
+      }
       if (route === 'friends' && !write) {
         const {rows}=await db.query(`SELECT u.id,u.username,p.display_name,p.avatar,f.accepted,(f.recipient=$1) AS incoming
           FROM friendships f JOIN users u ON u.id=CASE WHEN f.sender=$1 THEN f.recipient ELSE f.sender END

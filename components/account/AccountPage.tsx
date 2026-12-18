@@ -2,13 +2,15 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight } from 'lucide-react';
+import { ArrowUpRight, Bot, Clock3, Globe2, Home, LockKeyhole, MessageCircle, Settings2, Users } from 'lucide-react';
 import { Brand } from '@/components/ui';
 import { request } from '@/lib/api-client';
 import '@/app/account.css';
 
-type Section='profile'|'friends'|'history'|'settings'|'admin';
-const descriptions:Record<Section,string>={profile:'Your place at the table.',friends:'Good company is a username away.',history:'Every finished online match, kept here.',settings:'Make Bro Play feel like yours.',admin:'Player safety and platform activity.'};
+type Section='home'|'profile'|'friends'|'chats'|'history'|'settings'|'admin';
+const descriptions:Record<Section,string>={home:'Your next game starts here.',profile:'Your place at the table.',friends:'Good company is a username away.',chats:'The conversations from your game nights.',history:'Every finished online match, kept here.',settings:'Make Bro Play feel like yours.',admin:'Player safety and platform activity.'};
+const primaryNav=[['home','Home',Home],['friends','Friends',Users],['chats','Chats',MessageCircle],['history','History',Clock3],['settings','Settings',Settings2]] as const;
+const playModes=[['online','Play online','Find a table with real players',Globe2],['private','Private room','Make a table for your people',LockKeyhole],['computer','Vs computer','Play at your own pace',Bot],['local','Pass & play','One screen, everyone in',Users]] as const;
 const avatars:Record<string,string>={orbit:'◉',dice:'⚄',bolt:'ϟ',crown:'♛',leaf:'❧',star:'✦'};
 function formData(event:React.FormEvent<HTMLFormElement>) {event.preventDefault();return Object.fromEntries(new FormData(event.currentTarget));}
 
@@ -23,21 +25,29 @@ export default function AccountPage({section}:{section:Section}) {
   const [settingsTab,setSettingsTab]=useState<'preferences'|'password'|'account'>('preferences');
   const [emailAvailable,setEmailAvailable]=useState(false);
   const [loaded,setLoaded]=useState(false);
+  const [chatRoom,setChatRoom]=useState<string|null>(null);
   const load=useCallback(async()=>{
-    try { const me=await request('me');setUser(me.user);if(me.user) setData(await request(section)); }
+    try { const me=await request('me');setUser(me.user);if(me.user) setData(await request(section==='home'?'profile':section)); }
     catch(error) {setError((error as Error).message);} finally {setLoaded(true);}
   },[section]);
   useEffect(()=>{void load();void request<{email:boolean}>('config').then(config=>setEmailAvailable(config.email)).catch(()=>{});const isSetup=new URLSearchParams(window.location.search).has('setup');setSetup(isSetup);if(isSetup)setProfileTab('details');},[load]);
+  useEffect(()=>{if(section!=='chats'||!chatRoom)return;void request('chats?room='+encodeURIComponent(chatRoom)).then(setData).catch(error=>setError((error as Error).message));},[chatRoom,section]);
   const act=async(path:string,payload:unknown,message='Saved.')=>{
     setBusy(true);setError('');setStatus('');
     try { await request(path,payload);setStatus(message);await load();return true; }
     catch(error) {setError((error as Error).message);return false;} finally {setBusy(false);}
   };
   return <div className="account-page"><header className="account-top container"><Brand/><Link href="/play/ludo?mode=online">Play a match <ArrowUpRight size={16}/></Link></header>
-    <main className="account-layout container"><nav className="account-nav" aria-label="Account navigation">{(['profile','friends','history','settings'] as Section[]).map(item=><Link href={'/'+item} key={item} aria-current={item===section?'page':undefined}>{item[0].toUpperCase()+item.slice(1)}</Link>)}{user?.role==='admin' && <Link href="/admin" aria-current={section==='admin'?'page':undefined}>Admin</Link>}{user && <button onClick={async()=>{if(await act('logout',{})) window.location.assign('/');}} disabled={busy}>Sign out</button>}</nav>
-    <section className={`account-content ${section==='profile'||section==='settings'?'account-content--single':''}`}><span className="account-kicker">BRO PLAY / YOUR ACCOUNT</span><h1>{setup && section==='profile'?'Complete your profile':section[0].toUpperCase()+section.slice(1)}</h1><p className="account-description">{descriptions[section]}</p>
+    <main className="account-layout container"><nav className="account-nav" aria-label="Account navigation">{primaryNav.map(([item,label,Icon])=><Link href={'/'+item} key={item} aria-current={item===section?'page':undefined}><Icon size={17}/><span>{label}</span></Link>)}<Link href="/profile" aria-current={section==='profile'?'page':undefined}><span className="account-nav__avatar">{user?.display_name?.[0]?.toUpperCase() ?? 'P'}</span><span>Profile</span></Link>{user?.role==='admin' && <Link href="/admin" aria-current={section==='admin'?'page':undefined}>Admin</Link>}{user && <button onClick={async()=>{if(await act('logout',{})) window.location.assign('/');}} disabled={busy}>Sign out</button>}</nav>
+    <section className={`account-content ${section==='profile'||section==='settings'?'account-content--single':''} ${section==='home'?'account-content--home':''} ${section==='chats'?'account-content--chats':''}`}><span className="account-kicker">BRO PLAY / YOUR ACCOUNT</span><h1>{setup && section==='profile'?'Complete your profile':section[0].toUpperCase()+section.slice(1)}</h1><p className="account-description">{descriptions[section]}</p>
       {error && <p className="ui-error" role="alert">{error}</p>}{status && <p className="account-status" role="status">{status}</p>}
       {!loaded ? <p role="status">Loading your account…</p> : !user ? <div className="account-panel"><h2>Save your seat.</h2><p>Sign in to see your profile, friends, and online match history.</p><Link className="ui-button ui-button--primary" href="/login">Sign in</Link> <Link className="ui-button ui-button--quiet" href="/register">Create account</Link></div> : data && <>
+      {section==='home' && <div className="player-home">
+        <section className="player-home__hero"><div><span className="account-kicker">GOOD TO SEE YOU, {user.display_name?.toUpperCase()}</span><h2>Ready when you are.</h2><p>Bring your people together, or find your next rival.</p><Link href="/play/ludo?mode=online" className="ui-button ui-button--primary">Find a match <ArrowUpRight size={17}/></Link></div><div className="player-home__mark" aria-hidden="true"><span>●</span><span>●</span><span>●</span><span>●</span></div></section>
+        <div className="player-home__heading"><h2>Choose your table</h2><Link href="/profile">Your profile <ArrowUpRight size={15}/></Link></div>
+        <div className="player-home__modes">{playModes.map(([mode,title,note,Icon])=><Link key={mode} href={'/play/ludo?mode='+mode} className="player-home__mode"><span className="player-home__mode-icon"><Icon size={21}/></span><span><strong>{title}</strong><small>{note}</small></span><ArrowUpRight size={18}/></Link>)}</div>
+        <div className="player-home__foot"><span>{data.statistics.played} matches played <i/> {data.statistics.won} wins</span><Link href="/history">View history <ArrowUpRight size={14}/></Link></div>
+      </div>}
       {section==='profile' && <div className="profile-panels">
         <div className="account-tabs" role="tablist" aria-label="Profile sections">{([['overview','Overview'],['details','Details'],['avatar','Avatar'],...(!user.verified_at?[['verify','Verify']]:[])] as [typeof profileTab,string][]).map(([tab,label])=><button key={tab} type="button" role="tab" aria-label={tab==='verify'?'Verify email':undefined} aria-selected={profileTab===tab} onClick={()=>{setProfileTab(tab);setError('');setStatus('');}}>{label}</button>)}</div>
         {profileTab==='overview' && <div className="account-panel profile-summary"><div className="account-avatar" aria-label={`${user.avatar} avatar`}>{user.avatar.startsWith('data:image/webp;')?<img src={user.avatar} alt="Your avatar" width={64} height={64}/>:avatars[user.avatar]}</div><h2 style={{marginTop:18,marginBottom:4}}>{user.display_name}</h2><p>@{user.username}</p><p className="account-player-id">Player ID <strong>{user.public_id}</strong></p><div className="account-stats"><div><strong>{data.statistics.played}</strong><span>Matches played</span></div><div><strong>{data.statistics.won}</strong><span>Wins</span></div><div><strong>{data.statistics.played?Math.round(data.statistics.won/data.statistics.played*100):0}%</strong><span>Win rate</span></div></div><p>Statistics include completed server-hosted matches.</p></div>}
@@ -56,6 +66,7 @@ export default function AccountPage({section}:{section:Section}) {
         {!!data.blocks.length && <div className="account-panel"><h2>Blocked players</h2>{data.blocks.map((player:any)=><div className="account-row" key={player.id}><strong>@{player.username}</strong><div className="account-actions"><button disabled={busy} onClick={()=>act('block',{id:player.id,blocked:false},'Player unblocked.')}>Unblock</button></div></div>)}</div>}
       </>}
       {section==='history' && <div className="account-panel"><h2>Recent matches</h2>{data.matches.length?<table className="account-table"><thead><tr><th>Game</th><th>Date</th><th>Players</th><th>Result</th></tr></thead><tbody>{data.matches.map((match:any)=><tr key={match.id}><td>{match.game}</td><td>{new Date(match.started_at).toLocaleDateString()}</td><td>{match.players}</td><td>{match.place?`#${match.place}`:match.finished_at?'Left match':'In progress'}</td></tr>)}</tbody></table>:<p className="account-empty">Your next online match starts this story. Local practice games stay on your device.</p>}</div>}
+      {section==='chats' && <div className="account-chats">{data.rooms.length?<><div className="account-chats__rooms" aria-label="Game conversations">{data.rooms.map((room:any)=><button key={room.room_code} className={room.room_code===(chatRoom??data.selected)?'is-active':''} onClick={()=>setChatRoom(room.room_code)}><span className="account-chats__icon"><MessageCircle size={19}/></span><span><strong>Table {room.room_code}</strong><small>{room.preview}</small></span><time>{new Date(room.last_message_at).toLocaleDateString(undefined,{month:'short',day:'numeric'})}</time></button>)}</div><div className="account-chats__thread"><div className="account-chats__thread-head"><strong>Table {data.selected}</strong><small>Game room chat history</small></div><div className="account-chats__messages">{data.messages.map((message:any)=><div key={message.id} className={'account-chats__message'+(message.mine?' is-mine':'')}><small>{message.mine?'You':message.sender}</small><p>{message.body}</p><time>{new Date(message.created_at).toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}</time></div>)}</div><div className="account-chats__thread-foot">Messages are sent inside a live game room.</div></div></>:<div className="account-panel account-chats__empty"><MessageCircle size={30}/><h2>No conversations yet</h2><p>Chat with the people at your table during an online or private match. Your room conversations will appear here.</p><Link className="ui-button ui-button--primary" href="/play/ludo?mode=online">Find a match <ArrowUpRight size={16}/></Link></div>}</div>}
       {section==='settings' && <>
         <div className="account-tabs" role="tablist" aria-label="Settings sections">{([['preferences','Preferences'],['password','Password'],['account','Account']] as [typeof settingsTab,string][]).map(([tab,label])=><button key={tab} type="button" role="tab" aria-selected={settingsTab===tab} onClick={()=>{setSettingsTab(tab);setError('');setStatus('');}}>{label}</button>)}</div>
         {settingsTab==='preferences' && <div className="account-panel"><h2>Play your way</h2><form className="account-form" onSubmit={event=>{const form=formData(event);void act('settings',{sound:form.sound==='on',invitations:form.invitations==='on'});localStorage.setItem('broplay-sound',String(form.sound==='on'));}}><label className="account-toggle"><input type="checkbox" name="sound" defaultChecked={data.sound}/>Game sounds</label><label className="account-toggle"><input type="checkbox" name="invitations" defaultChecked={data.invitations}/>Allow invitations from friends</label><button className="ui-button ui-button--secondary" disabled={busy}>Save preferences</button></form></div>}
@@ -70,5 +81,5 @@ export default function AccountPage({section}:{section:Section}) {
         <div className="account-panel"><h2>Audit log</h2>{data.audit.length?data.audit.map((entry:any)=><div className="account-row" key={entry.id}><div><strong>{entry.action}</strong><small>{entry.detail.reason}</small></div><small>{new Date(entry.created_at).toLocaleString()}</small></div>):<p>No administrative changes yet.</p>}</div>
       </>}
       </>}
-    </section></main></div>;
+    </section></main>{user && <nav className="account-bottom-nav" aria-label="Mobile navigation">{primaryNav.map(([item,label,Icon])=><Link href={'/'+item} key={item} aria-current={item===section?'page':undefined}><Icon size={21} strokeWidth={item===section?2.4:1.8}/><span>{label}</span></Link>)}</nav>}</div>;
 }
