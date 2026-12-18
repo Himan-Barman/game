@@ -1,5 +1,17 @@
 # AWS deployment path
 
+## Deployed host
+
+The Sydney deployment uses AWS CLI profile `broplay`, EC2 instance `i-0df441c2024b71afe`, and public address `3.104.224.245`. The deployed application revision is `6930bd1`. It runs the production Compose file with a 20 GiB encrypted gp3 disk and persistent Docker volumes. The t3.small instance uses standard CPU credits. Usage consumes the project's Free plan credits.
+
+The production build completed. The web container returned HTTP 200, the game health endpoint returned healthy, and a two-client test verified room creation, readiness, starting a match and identical authoritative dice results. Public ingress allows TCP 80 and 443. Temporary SSH rules were removed after verification.
+
+The domain still resolves to the previous address `54.79.189.158`. To complete cutover, update the GoDaddy apex A record to `3.104.224.245`, verify DNS propagation and Caddy certificate issuance, then test a public room over WSS. This address is automatically assigned and can change on EC2 stop/start. Check the address before any later DNS update.
+
+Resend credentials and sender verification remain pending. Configure `RESEND_API_KEY` and `RESEND_FROM` in the host's private `.env`, recreate the game container, and complete a real email verification before treating that feature as live.
+
+The host was created through direct AWS APIs. CloudFormation failed its delegated permission checks before creating resources, and its empty failed stack was removed. Systems Manager registers the instance but Run Command returns AccessDenied. Operational verification used EC2 Instance Connect with pinned host-key verification, SSH ingress restricted to the operator's current IP, and rule removal in a finally block. The first-boot script is in `deploy/bootstrap.sh`.
+
 ## Production at smartcampuss.online
 
 The production Compose file runs one authoritative game process, one Next.js process and Caddy on a single host. Caddy serves HTTPS and forwards WebSocket upgrades on `/ws`. Game state and TLS certificates use named volumes. Keep the EC2 disk persistent and back up the game volume before updates.
