@@ -23,8 +23,14 @@ async function body(req: IncomingMessage) {
   try { return JSON.parse(text); } catch { throw new HttpError(400,'Invalid JSON.'); }
 }
 
-export function api(accounts: Accounts, origin: string, live: { rooms: () => unknown[]; online: (id: string) => boolean; revoke: (id: string) => void }) {
+export function api(accounts: Accounts, origin: string, live: { rooms: () => unknown[]; online: (id: string) => boolean; revoke: (id: string) => void; onPresence?: (listener:(id:string,online:boolean)=>void)=>void }) {
   const db = accounts.db;
+  const directStreams=new Map<string,Set<ServerResponse>>();
+  const closeDirect=(userId:string)=>{for(const stream of directStreams.get(userId) ?? []) stream.end();directStreams.delete(userId);if(!live.online(userId))notifyPresence(userId,false);};
+  const notifyDirect=(userId:string,peerId:string)=>{for(const stream of directStreams.get(userId) ?? []) stream.write(`data: ${JSON.stringify({type:'message',peerId})}\n\n`);};
+  const notifyFriends=(userId:string)=>{for(const stream of directStreams.get(userId) ?? []) stream.write(`data: ${JSON.stringify({type:'friends'})}\n\n`);};
+  const notifyPresence=(userId:string,online:boolean)=>{for(const streams of directStreams.values())for(const stream of streams)stream.write(`data: ${JSON.stringify({type:'presence',userId,online})}\n\n`);};
+  live.onPresence?.((userId,online)=>notifyPresence(userId,online||Boolean(directStreams.get(userId)?.size)));
   return async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? '/',origin);
     const route = url.pathname.replace(/^\/api\//,'');
@@ -91,11 +97,11 @@ export function api(accounts: Accounts, origin: string, live: { rooms: () => unk
       const user = await accounts.session(session);
       if (route === 'me' && !write) return json({user});
       if (!user) throw new HttpError(401,'Sign in to continue.');
-      if (route === 'logout' && write) { await db.query('DELETE FROM sessions WHERE token_hash=$1',[tokenHash(session!)]); cookie(''); live.revoke(user.id); return json({ok:true}); }
+      if (route === 'logout' && write) { await db.query('DELETE FROM sessions WHERE token_hash=$1',[tokenHash(session!)]); cookie(''); live.revoke(user.id); closeDirect(user.id); return json({ok:true}); }
       if (route === 'verification' && write) { if(user.verified_at) return json({ok:true,alreadyVerified:true});await accounts.sendOtp(user.id,user.email); return json({ok:true}); }
       if (route === 'password' && write) {
         const input=z.object({current:z.string().max(128),password}).parse(data);
-        cookie(await accounts.changePassword(user.id,input.current,input.password)); live.revoke(user.id); return json({ok:true});
+        cookie(await accounts.changePassword(user.id,input.current,input.password)); live.revoke(user.id); closeDirect(user.id); return json({ok:true});
       }
       if (route === 'delete-account' && write) {
         const input=z.object({password:z.string().max(128),confirmation:z.literal('DELETE')}).parse(data);
@@ -106,7 +112,7 @@ export function api(accounts: Accounts, origin: string, live: { rooms: () => unk
           await sql.query("UPDATE chat_messages SET body='[deleted]',hidden=true WHERE user_id=$1",[user.id]);
           await sql.query('DELETE FROM users WHERE id=$1',[user.id]);
         });
-        cookie(''); live.revoke(user.id); return json({ok:true});
+        cookie(''); live.revoke(user.id); closeDirect(user.id); return json({ok:true});
       }
       if (route === 'profile') {
         if(write) {
@@ -133,6 +139,54 @@ export function api(accounts: Accounts, origin: string, live: { rooms: () => unk
           await db.query('UPDATE preferences SET sound=$1,invitations=$2 WHERE user_id=$3',[input.sound,input.invitations,user.id]);
         }
         return json((await db.query('SELECT sound,invitations FROM preferences WHERE user_id=$1',[user.id])).rows[0]);
+      }
+      if (route === 'direct-chats/events' && !write) {
+        res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Content-Type-Options':'nosniff'});
+        res.write(': connected\n\n');
+        const streams=directStreams.get(user.id) ?? new Set<ServerResponse>();
+        streams.add(res);directStreams.set(user.id,streams);
+        notifyPresence(user.id,true);
+        const heartbeat=setInterval(()=>res.write(': ping\n\n'),25000);
+        res.on('close',()=>{clearInterval(heartbeat);streams.delete(res);if(!streams.size && directStreams.get(user.id)===streams){directStreams.delete(user.id);if(!live.online(user.id))notifyPresence(user.id,false);}});
+        return;
+      }
+      if (route === 'direct-chats' && !write) {
+        const conversations=(await db.query(`WITH latest AS (
+            SELECT DISTINCT ON (peer_id) peer_id,body,created_at,sender
+            FROM (SELECT CASE WHEN sender=$1 THEN recipient ELSE sender END AS peer_id,body,created_at,sender
+              FROM direct_messages WHERE sender=$1 OR recipient=$1) messages
+            ORDER BY peer_id,created_at DESC
+          ) SELECT u.id,u.public_id,u.username,p.display_name,p.avatar,
+            l.body AS preview,l.created_at AS last_at,l.sender=$1 AS mine,
+            EXISTS(SELECT 1 FROM blocks b WHERE (b.owner=$1 AND b.target=u.id) OR (b.owner=u.id AND b.target=$1)) AS blocked
+          FROM latest l JOIN users u ON u.id=l.peer_id JOIN profiles p ON p.user_id=u.id
+          ORDER BY l.created_at DESC LIMIT 100`,[user.id])).rows;
+        return json({conversations});
+      }
+      if (route === 'direct-chats/thread' && !write) {
+        const peerId=id.parse(url.searchParams.get('user'));
+        if(peerId===user.id) throw new HttpError(400,'Choose another player.');
+        const peer=(await db.query(`SELECT u.id,u.public_id,u.username,u.suspended,p.display_name,p.avatar,
+          EXISTS(SELECT 1 FROM blocks b WHERE (b.owner=$1 AND b.target=u.id) OR (b.owner=u.id AND b.target=$1)) AS blocked
+          FROM users u JOIN profiles p ON p.user_id=u.id WHERE u.id=$2`,[user.id,peerId])).rows[0];
+        if(!peer) throw new HttpError(404,'Player not found.');
+        const messages=(await db.query(`SELECT id,sender,recipient,body,created_at FROM direct_messages
+          WHERE (sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)
+          ORDER BY created_at DESC,id DESC LIMIT 100`,[user.id,peerId])).rows.reverse();
+        return json({peer,messages});
+      }
+      if (route === 'direct-chats/send' && write) {
+        if(!user.verified_at) throw new HttpError(403,'Verify your email before messaging players.');
+        await accounts.rate(`direct-chat:${user.id}`,60,60);
+        const input=z.object({to:id,text:z.string().trim().min(1).max(500)}).parse(data);
+        if(input.to===user.id) throw new HttpError(400,'Choose another player.');
+        const inserted=await db.query(`INSERT INTO direct_messages(id,sender,recipient,body)
+          SELECT $1,$2,u.id,$4 FROM users u WHERE u.id=$3 AND NOT u.suspended
+            AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.owner=$2 AND b.target=u.id) OR (b.owner=u.id AND b.target=$2))
+          RETURNING id,sender,recipient,body,created_at`,[randomUUID(),user.id,input.to,input.text]);
+        if(!inserted.rows.length) throw new HttpError(403,'This player cannot receive messages.');
+        notifyDirect(input.to,user.id);notifyDirect(user.id,input.to);
+        return json({message:inserted.rows[0]},201);
       }
       if (route === 'history' && !write) {
         return json({matches:(await db.query(`SELECT m.id,m.started_at,m.finished_at,g.name AS game,r.place,
@@ -161,29 +215,29 @@ export function api(accounts: Accounts, origin: string, live: { rooms: () => unk
         return json({rooms,messages,selected: selected ?? null});
       }
       if (route === 'friends' && !write) {
-        const {rows}=await db.query(`SELECT u.id,u.username,p.display_name,p.avatar,f.accepted,(f.recipient=$1) AS incoming
+        const {rows}=await db.query(`SELECT u.id,u.public_id,u.username,p.display_name,p.avatar,f.accepted,(f.recipient=$1) AS incoming
           FROM friendships f JOIN users u ON u.id=CASE WHEN f.sender=$1 THEN f.recipient ELSE f.sender END
           JOIN profiles p ON p.user_id=u.id WHERE f.sender=$1 OR f.recipient=$1`,[user.id]);
-        const invites=await db.query(`SELECT i.id,i.room_code,p.display_name FROM invitations i JOIN profiles p ON p.user_id=i.sender
+        const invites=await db.query(`SELECT i.id,i.sender,i.room_code,p.display_name FROM invitations i JOIN profiles p ON p.user_id=i.sender
           WHERE i.recipient=$1 AND i.expires_at>now()`,[user.id]);
         const blocks=await db.query('SELECT u.id,u.username FROM blocks b JOIN users u ON u.id=b.target WHERE b.owner=$1',[user.id]);
-        return json({friends:rows.map(friend=>({...friend,online:friend.accepted && live.online(friend.id)})),invitations:invites.rows,blocks:blocks.rows});
+        return json({friends:rows.map(friend=>({...friend,online:friend.accepted && (live.online(friend.id)||Boolean(directStreams.get(friend.id)?.size))})),invitations:invites.rows,blocks:blocks.rows});
       }
       if (route === 'players/search' && !write) {
         await accounts.rate(`player-search:${user.id}`,30,60);
         const term=(url.searchParams.get('q') ?? '').trim().toLowerCase().replace(/^@/,'');
         if(!/^[a-z0-9_]{2,24}$/.test(term)) return json({players:[]});
         const players=(await db.query(`SELECT u.id,u.public_id,u.username,p.display_name,p.avatar,
-          f.accepted,f.sender=$1 AS outgoing
+          f.accepted,f.sender=$1 AS outgoing,f.recipient=$1 AS incoming
           FROM users u JOIN profiles p ON p.user_id=u.id
-          LEFT JOIN LATERAL (SELECT accepted,sender FROM friendships
+          LEFT JOIN LATERAL (SELECT accepted,sender,recipient FROM friendships
             WHERE (sender=u.id AND recipient=$1) OR (sender=$1 AND recipient=u.id)
             ORDER BY accepted DESC LIMIT 1) f ON true
           WHERE u.id<>$1 AND NOT u.suspended
             AND (u.public_id::text=$2 OR left(u.username,length($2))=$2)
             AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.owner=$1 AND b.target=u.id) OR (b.owner=u.id AND b.target=$1))
           ORDER BY (u.public_id::text=$2) DESC,u.username LIMIT 10`,[user.id,term])).rows;
-        return json({players});
+        return json({players:players.map(player=>({...player,online:live.online(player.id)||Boolean(directStreams.get(player.id)?.size)}))});
       }
       if (route === 'friends/request' && write) {
         if (!user.verified_at) throw new HttpError(403,'Verify your email before sending friend requests.');
@@ -196,12 +250,14 @@ export function api(accounts: Accounts, origin: string, live: { rooms: () => unk
           if(blocked.rows.length) throw new HttpError(400,'Player is unavailable.');
           await sql.query('INSERT INTO friendships(sender,recipient) VALUES($1,$2) ON CONFLICT DO NOTHING',[user.id,target.id]);
         });
+        notifyFriends(user.id);notifyFriends(target.id);
         return json({ok:true});
       }
       if (route === 'friends/respond' && write) {
         const input=z.object({id,accept:z.boolean()}).parse(data);
         if(input.accept) await db.query('UPDATE friendships SET accepted=true WHERE sender=$1 AND recipient=$2',[input.id,user.id]);
         else await db.query('DELETE FROM friendships WHERE (sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)',[input.id,user.id]);
+        notifyFriends(user.id);notifyFriends(input.id);
         return json({ok:true});
       }
       if (route === 'block' && write) {
@@ -214,6 +270,7 @@ export function api(accounts: Accounts, origin: string, live: { rooms: () => unk
             await sql.query('DELETE FROM invitations WHERE (sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)',[user.id,input.id]);
           } else await sql.query('DELETE FROM blocks WHERE owner=$1 AND target=$2',[user.id,input.id]);
         });
+        notifyFriends(user.id);notifyFriends(input.id);
         return json({ok:true});
       }
       if (route === 'invite' && write) {

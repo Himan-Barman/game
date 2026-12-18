@@ -47,9 +47,10 @@ function enqueue(task: () => Promise<void>) {
     if (store) { storageFailed=true; for(const room of rooms.values()) if(room.timer) clearTimeout(room.timer); for (const ws of sockets.values()) ws.close(1011,'Storage unavailable'); process.exitCode=1; server.close();setTimeout(()=>process.exit(1),1000).unref(); }
   });
 }
+let emitPresence: (id:string,online:boolean)=>void=()=>{};
 const handler = accounts ? api(accounts,allowedOrigin,{
   rooms:()=>[...rooms.values()].map(room=>({code:room.code,players:room.members.length,phase:room.state?.phase ?? 'waiting'})),
-  online:id=>sockets.has(id), revoke:id=>sockets.get(id)?.close(4003,'Session revoked'),
+  online:id=>sockets.has(id), revoke:id=>sockets.get(id)?.close(4003,'Session revoked'),onPresence:listener=>{emitPresence=listener;},
 }) : null;
 if (dataFile && existsSync(dataFile)) {
   const saved = JSON.parse(readFileSync(dataFile,'utf8')) as {guests:Guest[];rooms:(Omit<Room,'actions'|'timer'>&{actions:string[]})[]};
@@ -183,6 +184,7 @@ wss.on('connection', (ws,req) => {
       const prior = sockets.get(guest.id);
       if (prior && prior !== ws) prior.close(4001, 'Session moved');
       socketGuests.set(ws, guest); sockets.set(guest.id, ws);
+      if(guest.accountId)emitPresence(guest.id,true);
       send(ws, { type: 'welcome', ...guest, emailEnabled: emailEnabled && !guest.accountId });
       const existing = roomOf(guest.id); if (existing) await broadcast(existing);
       return;
@@ -295,7 +297,7 @@ wss.on('connection', (ws,req) => {
   });
   ws.on('close', () => enqueue(async () => {
     const guest = socketGuests.get(ws);
-    if (guest && sockets.get(guest.id) === ws) { sockets.delete(guest.id);voiceMembers.delete(guest.id); const room = roomOf(guest.id); if (room) {voicePeers(room);await broadcast(room);} }
+    if (guest && sockets.get(guest.id) === ws) { sockets.delete(guest.id);if(guest.accountId)emitPresence(guest.id,false);voiceMembers.delete(guest.id); const room = roomOf(guest.id); if (room) {voicePeers(room);await broadcast(room);} }
   }));
 });
 async function boot() {

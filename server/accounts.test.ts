@@ -22,11 +22,11 @@ async function createAccount(email:string,username:string,password:string,name:s
 beforeAll(async()=>{
   pg=new PGlite();
   const query: Sql['query']=async (sql,values)=> {
-    if(!values && (sql.includes('CREATE TABLE users') || sql.includes('CREATE TABLE signup_challenges') || sql.includes('CREATE SEQUENCE broplay_public_id_seq'))) { await pg.exec(sql); return {rows:[]}; }
+    if(!values && (sql.includes('CREATE TABLE users') || sql.includes('CREATE TABLE signup_challenges') || sql.includes('CREATE SEQUENCE broplay_public_id_seq') || sql.includes('CREATE TABLE direct_messages'))) { await pg.exec(sql); return {rows:[]}; }
     return pg.query(sql,values);
   };
   db={query,transaction:work=>pg.transaction(tx=>work({query:async(sql,values)=>{
-    if(!values && (sql.includes('CREATE TABLE users') || sql.includes('CREATE TABLE signup_challenges') || sql.includes('CREATE SEQUENCE broplay_public_id_seq'))) { await tx.exec(sql);return {rows:[]}; }
+    if(!values && (sql.includes('CREATE TABLE users') || sql.includes('CREATE TABLE signup_challenges') || sql.includes('CREATE SEQUENCE broplay_public_id_seq') || sql.includes('CREATE TABLE direct_messages'))) { await tx.exec(sql);return {rows:[]}; }
     return tx.query(sql,values);
   }}))};
   await migrate(db);
@@ -91,7 +91,7 @@ describe('persistent account security',()=>{
     await accounts.rate('test',2,60);await accounts.rate('test',2,60);
     await expect(accounts.rate('test',2,60)).rejects.toThrow('Too many');
     await migrate(db);
-    expect((await db.query('SELECT * FROM migrations')).rows).toHaveLength(5);
+    expect((await db.query('SELECT * FROM migrations')).rows).toHaveLength(6);
   });
   it('requires a verified email before creating an account and checks usernames twice',async()=>{
     const headers={'Content-Type':'application/json',Origin:'http://localhost:3000','X-Broplay-Request':'1'};
@@ -193,6 +193,27 @@ describe('persistent account security',()=>{
     await store.save([],[]);
     expect((await new GameStore(db).load()).rooms).toHaveLength(0);
     expect((await db.query('SELECT * FROM matches WHERE id=$1',[room.matchId])).rows).toHaveLength(1);
+  });
+  it('stores direct messages and streams live updates',async()=>{
+    const first=await createAccount('direct-a@example.com','direct_a','a long test password','Ari');
+    const second=await createAccount('direct-b@example.com','direct_b','a long test password','Bea');
+    const a=(await accounts.session(first.session))!,b=(await accounts.session(second.session))!;
+    const streamAbort=new AbortController();
+    const stream=await fetch(base+'direct-chats/events',{headers:{Cookie:`broplay_session=${second.session}`},signal:streamAbort.signal});
+    expect(stream.status).toBe(200);
+    const reader=stream.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain('connected');
+    const sent=await fetch(base+'direct-chats/send',{method:'POST',headers:{Cookie:`broplay_session=${first.session}`,Origin:'http://localhost:3000','X-Broplay-Request':'1','Content-Type':'application/json'},body:JSON.stringify({to:b.id,text:'Want to play tonight?'})});
+    expect(sent.status).toBe(201);
+    expect(new TextDecoder().decode((await reader.read()).value)).toContain(a.id);
+    const list=await fetch(base+'direct-chats',{headers:{Cookie:`broplay_session=${second.session}`}});
+    expect((await list.json()).conversations[0].preview).toBe('Want to play tonight?');
+    const thread=await fetch(base+`direct-chats/thread?user=${a.id}`,{headers:{Cookie:`broplay_session=${second.session}`}});
+    expect((await thread.json()).messages[0].body).toBe('Want to play tonight?');
+    streamAbort.abort();
+    await db.query('INSERT INTO blocks(owner,target) VALUES($1,$2)',[b.id,a.id]);
+    const blocked=await fetch(base+'direct-chats/send',{method:'POST',headers:{Cookie:`broplay_session=${first.session}`,Origin:'http://localhost:3000','X-Broplay-Request':'1','Content-Type':'application/json'},body:JSON.stringify({to:b.id,text:'Blocked message'})});
+    expect(blocked.status).toBe(403);
   });
   it('persists friend requests, blocking, reports, and audited administrator actions',async()=>{
     const claire=await createAccount('claire@example.com','claire','a long test password','Claire');
