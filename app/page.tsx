@@ -13,7 +13,7 @@ const modes = [
 
 export default function Home() {
   return <div className="play-home">
-    <header className="home-nav container"><Brand /><nav aria-label="Main navigation"><a href="#play">Play</a><Link href="/games">Games</Link><a href="#rules">Rules</a><Link href="/profile">Your profile</Link></nav><ButtonLink href="/play/ludo?mode=online" variant="secondary">Join a game</ButtonLink></header>
+    <header className="home-nav container"><Brand /><nav aria-label="Main navigation"><a href="#play">Play</a><Link href="/games">Games</Link><a href="#rules">Rules</a><Link href="/profile">Your profile</Link></nav><div className="home-nav__actions"><Link href="/login" className="home-signin">Sign in</Link><ButtonLink href="/register" variant="secondary">Create account</ButtonLink></div></header>
     <main className="container">
       <section className="home-feature">
         <div className="home-feature__copy"><span className="home-kicker">LUDO / 2–6 PLAYERS</span><h1>A little luck.<br />A better move.</h1><p>The familiar board. The friends you came with. A game that can turn on a single roll.</p><ButtonLink href="/play/ludo?mode=online" arrow>Play Ludo</ButtonLink><span className="home-feature__hint">Guest play available</span></div>

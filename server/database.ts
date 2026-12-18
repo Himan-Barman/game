@@ -53,10 +53,13 @@ export async function migrate(db: Database) {
   await db.transaction(async sql => {
     await sql.query('CREATE TABLE IF NOT EXISTS migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
     await sql.query('LOCK TABLE migrations IN EXCLUSIVE MODE');
-    const applied = await sql.query('SELECT version FROM migrations WHERE version=1');
-    if (!applied.rows.length) {
-      await sql.query(await readFile(join(process.cwd(),'server/migrations/001_platform.sql'),'utf8'));
-      await sql.query('INSERT INTO migrations(version) VALUES (1)');
+    for (const version of [1,2]) {
+      const applied = await sql.query('SELECT version FROM migrations WHERE version=$1',[version]);
+      if (!applied.rows.length) {
+        const filename=String(version).padStart(3,'0')+(version===1?'_platform.sql':'_email_otp.sql');
+        await sql.query(await readFile(join(process.cwd(),'server/migrations',filename),'utf8'));
+        await sql.query('INSERT INTO migrations(version) VALUES ($1)',[version]);
+      }
     }
   });
 }

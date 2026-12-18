@@ -53,13 +53,19 @@ export function api(accounts: Accounts, origin: string, live: { rooms: () => unk
         }
         if (route === 'forgot-password') { await accounts.forgot(z.object({email}).parse(data).email); return json({ok:true}); }
         if (route === 'reset-password') { const input=z.object({token,password}).parse(data); await accounts.consumeToken(input.token,'reset',input.password); cookie(''); return json({ok:true}); }
-        await accounts.consumeToken(z.object({token}).parse(data).token,'verify'); return json({ok:true});
+        const input=z.union([z.object({code:z.string().regex(/^\d{6}$/)}),z.object({token})]).parse(data);
+        if ('code' in input) {
+          const current=await accounts.session(sessionCookie(req));
+          if(!current) throw new HttpError(401,'Sign in to verify your email.');
+          await accounts.verifyOtp(current.id,input.code);
+        } else await accounts.consumeToken(input.token,'verify');
+        return json({ok:true});
       }
       const user = await accounts.session(session);
       if (route === 'me' && !write) return json({user});
       if (!user) throw new HttpError(401,'Sign in to continue.');
       if (route === 'logout' && write) { await db.query('DELETE FROM sessions WHERE token_hash=$1',[tokenHash(session!)]); cookie(''); live.revoke(user.id); return json({ok:true}); }
-      if (route === 'verification' && write) { await accounts.sendToken(user.id,user.email,'verify'); return json({ok:true}); }
+      if (route === 'verification' && write) { if(user.verified_at) return json({ok:true,alreadyVerified:true});await accounts.sendOtp(user.id,user.email); return json({ok:true}); }
       if (route === 'password' && write) {
         const input=z.object({current:z.string().max(128),password}).parse(data);
         cookie(await accounts.changePassword(user.id,input.current,input.password)); live.revoke(user.id); return json({ok:true});

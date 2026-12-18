@@ -43,9 +43,9 @@ describe('persistent account security',()=>{
     expect((await db.query('SELECT token_hash FROM sessions')).rows[0].token_hash).toBe(tokenHash(registered.session));
     await expect(accounts.register('ada@example.com','different','a strong password 123','Ada')).rejects.toThrow('unavailable');
     await expect(accounts.login('ada@example.com','wrong')).rejects.toThrow('incorrect');
-    await accounts.consumeToken(mail[0].token,'verify');
+    await accounts.verifyOtp(user!.id,mail[0].token);
     expect((await accounts.session(registered.session))?.verified_at).toBeTruthy();
-    await expect(accounts.consumeToken(mail[0].token,'verify')).rejects.toThrow('expired');
+    await expect(accounts.verifyOtp(user!.id,mail[0].token)).rejects.toThrow('expired');
     await accounts.forgot('ada@example.com');
     const reset=mail.at(-1)!;
     await accounts.consumeToken(reset.token,'reset','another strong password 123');
@@ -65,13 +65,25 @@ describe('persistent account security',()=>{
     expect(await accounts.session(replacement)).toBeNull();
     await expect(accounts.login('ada@example.com','third strong password 123')).rejects.toThrow('unavailable');
   });
+  it('limits wrong email codes and replaces them on resend',async()=>{
+    const created=await accounts.register('otp@example.com','otp_player','a strong password 123','OTP Player');
+    const user=(await accounts.session(created.session))!;
+    const first=mail.at(-1)!.token;
+    expect(first).toMatch(/^\d{6}$/);
+    for(let attempt=0;attempt<5;attempt++) await expect(accounts.verifyOtp(user.id,first==='000000'?'000001':'000000')).rejects.toThrow('incorrect');
+    await expect(accounts.verifyOtp(user.id,first)).rejects.toThrow('expired');
+    await accounts.sendOtp(user.id,user.email);
+    const response=await fetch(base+'verify-email',{method:'POST',headers:{Cookie:`broplay_session=${created.session}`,Origin:'http://localhost:3000','X-Broplay-Request':'1','Content-Type':'application/json'},body:JSON.stringify({code:mail.at(-1)!.token})});
+    expect(response.status).toBe(200);
+    expect((await accounts.session(created.session))?.verified_at).toBeTruthy();
+  });
   it('rolls back transactions and enforces a persistent request limit',async()=>{
     await expect(db.transaction(async sql=>{await sql.query("INSERT INTO games VALUES('test','Test')");throw new Error('rollback');})).rejects.toThrow('rollback');
     expect((await db.query("SELECT * FROM games WHERE id='test'")).rows).toHaveLength(0);
     await accounts.rate('test',2,60);await accounts.rate('test',2,60);
     await expect(accounts.rate('test',2,60)).rejects.toThrow('Too many');
     await migrate(db);
-    expect((await db.query('SELECT * FROM migrations')).rows).toHaveLength(1);
+    expect((await db.query('SELECT * FROM migrations')).rows).toHaveLength(2);
   });
   it('rejects CSRF and protects administrative routes using the server role',async()=>{
     const rejected=await fetch(base+'register',{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://attacker.example'},body:'{}'});
@@ -113,9 +125,9 @@ describe('persistent account security',()=>{
   });
   it('persists friend requests, blocking, reports, and audited administrator actions',async()=>{
     const claire=await accounts.register('claire@example.com','claire','a long test password','Claire');
-    await accounts.consumeToken(mail.at(-1)!.token,'verify');
+    await accounts.verifyOtp((await accounts.session(claire.session))!.id,mail.at(-1)!.token);
     const dan=await accounts.register('dan@example.com','dan_player','a long test password','Dan');
-    await accounts.consumeToken(mail.at(-1)!.token,'verify');
+    await accounts.verifyOtp((await accounts.session(dan.session))!.id,mail.at(-1)!.token);
     const c=(await accounts.session(claire.session))!,d=(await accounts.session(dan.session))!;
     const post=(path:string,session:string,data:unknown)=>fetch(base+path,{method:'POST',headers:{Cookie:`broplay_session=${session}`,Origin:'http://localhost:3000','X-Broplay-Request':'1','Content-Type':'application/json'},body:JSON.stringify(data)});
     expect((await post('friends/request',claire.session,{username:d.username})).status).toBe(200);

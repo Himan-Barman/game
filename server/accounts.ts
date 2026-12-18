@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, randomInt } from 'node:crypto';
 import { hash, verify } from '@node-rs/argon2';
 import type { Database, Sql } from './database';
 
@@ -41,7 +41,7 @@ export class Accounts {
     const session = await this.newSession(id);
     let verificationSent = false;
     if (this.mailEnabled) {
-      try { await this.sendToken(id,email,'verify'); verificationSent = true; }
+      try { await this.sendOtp(id,email); verificationSent = true; }
       catch { /* Account remains usable and verification can be retried. */ }
     }
     return { session, verificationSent };
@@ -76,6 +76,33 @@ export class Accounts {
     await this.db.query(`INSERT INTO account_tokens(token_hash,user_id,purpose,expires_at) VALUES($1,$2,$3,now()+interval '30 minutes')
       ON CONFLICT(user_id,purpose) DO UPDATE SET token_hash=excluded.token_hash, expires_at=excluded.expires_at`,[tokenHash(token),id,purpose]);
     await this.mailer(email,purpose,token);
+  }
+
+  async sendOtp(id: string, email: string) {
+    if (!this.mailEnabled) throw new HttpError(503,'Email delivery is not configured yet.');
+    await this.rate(`mail:${id}:verify`,3,900);
+    const code=String(randomInt(0,1_000_000)).padStart(6,'0');
+    const digest=await passwordHash(code);
+    await this.db.query(`INSERT INTO email_otps(user_id,code_hash,expires_at) VALUES($1,$2,now()+interval '10 minutes')
+      ON CONFLICT(user_id) DO UPDATE SET code_hash=excluded.code_hash,attempts=0,expires_at=excluded.expires_at`,[id,digest]);
+    await this.mailer(email,'verify',code);
+  }
+
+  async verifyOtp(id: string, code: string) {
+    await this.rate(`otp:${id}`,10,900);
+    await this.db.transaction(async sql=>{
+      const {rows}=await sql.query('SELECT code_hash,attempts,expires_at FROM email_otps WHERE user_id=$1 FOR UPDATE',[id]);
+      const challenge=rows[0];
+      if (!challenge || new Date(challenge.expires_at).getTime()<=Date.now() || challenge.attempts>=5) throw new HttpError(400,'This code has expired. Request a new one.');
+      if (!await verify(challenge.code_hash,code)) {
+        await sql.query('UPDATE email_otps SET attempts=attempts+1 WHERE user_id=$1',[id]);
+        // Throw outside the transaction so the failed attempt remains committed.
+        return false;
+      }
+      await sql.query('UPDATE users SET verified_at=now() WHERE id=$1',[id]);
+      await sql.query('DELETE FROM email_otps WHERE user_id=$1',[id]);
+      return true;
+    }).then(valid=>{if(!valid)throw new HttpError(400,'The code is incorrect.');});
   }
 
   async forgot(email: string) {
@@ -122,11 +149,12 @@ export class Accounts {
 
 export function resendMailer(origin: string): Mailer {
   return async (email,purpose,token) => {
+    const code=purpose==='verify' && /^\d{6}$/.test(token);
     const url = `${origin}/${purpose === 'verify' ? 'verify-email' : 'reset-password'}#token=${token}`;
     const response = await fetch('https://api.resend.com/emails',{
       method: 'POST',
       headers: {Authorization:`Bearer ${process.env.RESEND_API_KEY}`,'Content-Type':'application/json'},
-      body: JSON.stringify({from:process.env.RESEND_FROM,to:email,subject:purpose === 'verify' ? 'Verify your Bro Play email' : 'Reset your Bro Play password',text:`${purpose === 'verify' ? 'Verify your email' : 'Choose a new password'}: ${url}\n\nThis link expires in 30 minutes. If you did not request it, ignore this email.`}),
+      body: JSON.stringify({from:process.env.RESEND_FROM,to:email,subject:purpose === 'verify' ? 'Your Bro Play verification code' : 'Reset your Bro Play password',text:code ? `Your Bro Play code is ${token}. It expires in 10 minutes. If you did not request it, ignore this email.` : `${purpose === 'verify' ? 'Verify your email' : 'Choose a new password'}: ${url}\n\nThis link expires in 30 minutes. If you did not request it, ignore this email.`}),
       signal: AbortSignal.timeout(10000),
     });
     if (!response.ok) throw new Error('Email delivery failed');

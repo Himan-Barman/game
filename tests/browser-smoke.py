@@ -19,9 +19,11 @@ def register(page,number):
     page.get_by_label('Display name',exact=True).fill('Player '+str(number))
     page.get_by_label('Username',exact=True).fill('qa_'+suffix+'_'+str(number))
     page.get_by_label('Email',exact=True).fill('qa'+suffix+str(number)+'@example.com')
+    page.get_by_role('button',name='Continue',exact=True).click()
     page.get_by_label('Password',exact=True).fill('Test only password 2026!')
+    page.get_by_label('Confirm password',exact=True).fill('Test only password 2026!')
     page.get_by_role('button',name='Create account',exact=True).click()
-    page.wait_for_url('**/profile')
+    page.wait_for_url('**/profile?setup=1')
     expect(page.get_by_role('heading',name='Player '+str(number),exact=True)).to_be_visible()
     cookies=page.context.cookies()
     assert next(cookie for cookie in cookies if cookie['name']=='broplay_session')['httpOnly']
@@ -81,6 +83,7 @@ with sync_playwright() as p:
     expect(a.get_by_role('heading',name='Settings',exact=True)).to_be_visible()
     a.get_by_label('Current password',exact=True).first.fill('Test only password 2026!')
     a.get_by_label('New password',exact=True).fill('Changed test password 2026!')
+    a.get_by_label('Confirm new password',exact=True).fill('Changed test password 2026!')
     a.get_by_role('button',name='Update password',exact=True).click()
     expect(a.get_by_text('Password changed. Other sessions have been signed out.',exact=True)).to_be_visible()
     for width,height in [(1440,900),(390,844),(360,640),(844,390)]:
