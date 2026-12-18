@@ -6,9 +6,11 @@ The Sydney deployment uses AWS CLI profile `broplay`, EC2 instance `i-0df441c202
 
 The production build completed. The web container returned HTTP 200, the game health endpoint returned healthy, and a two-client test verified room creation, readiness, starting a match and identical authoritative dice results. Public ingress allows TCP 80 and 443. Temporary SSH rules were removed after verification.
 
-The domain still resolves to the previous address `54.79.189.158`. To complete cutover, update the GoDaddy apex A record to `52.62.228.216`, verify DNS propagation and Caddy certificate issuance, then test a public room over WSS. The Elastic IP stays assigned to this deployment until it is explicitly released.
+The GoDaddy apex A record resolves to `52.62.228.216`. HTTPS returns the Bro Play homepage, `www.smartcampuss.online` redirects to the apex, and a two-player room passed creation, readiness, start and synchronized roll checks over public WSS. The Elastic IP stays assigned to this deployment until it is explicitly released.
 
 Resend credentials and sender verification remain pending. Configure `RESEND_API_KEY` and `RESEND_FROM` in the host's private `.env`, recreate the game container, and complete a real email verification before treating that feature as live.
+
+The previous public address was `54.79.189.158`. It was absent from the EC2 inventory in this AWS project, so the old application must be identified in its own hosting project before it can be retired.
 
 The host was created through direct AWS APIs. CloudFormation failed its delegated permission checks before creating resources, and its empty failed stack was removed. Systems Manager registers the instance but Run Command returns AccessDenied. Operational verification used EC2 Instance Connect with pinned host-key verification, SSH ingress restricted to the operator's current IP, and rule removal in a finally block. The first-boot script is in `deploy/bootstrap.sh`.
 
