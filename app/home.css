@@ -10,7 +10,7 @@
 .home-feature__copy p { max-width: 360px; color: var(--color-text-soft); font-size: 16px; line-height: 1.75; margin-bottom: 30px; }
 .home-kicker { font-size: 11px; font-weight: 800; letter-spacing: .15em; color: var(--color-text-muted); }
 .home-feature__hint { display: block; margin-top: 13px; color: var(--color-text-muted); font-size: 11px; }
-.home-feature .hero-artwork { aspect-ratio: 1.12; border-radius: 12px; background: #15231f; box-shadow: none; }
+.home-feature .hero-artwork { aspect-ratio: 1.12; border-radius: 12px; background: #1b2734; box-shadow: none; }
 .home-feature .hero-artwork__bottomline, .home-feature .hero-artwork__topline, .home-feature .hero-artwork__callout { display: none; }
 .home-feature .hero-artwork__table { inset: 7% 8%; }
 .home-section-title { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; margin-bottom: 20px; }
