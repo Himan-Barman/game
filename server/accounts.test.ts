@@ -17,11 +17,11 @@ const mail: {email:string;purpose:string;token:string}[]=[];
 beforeAll(async()=>{
   pg=new PGlite();
   const query: Sql['query']=async (sql,values)=> {
-    if(!values && (sql.includes('CREATE TABLE users') || sql.includes('CREATE TABLE signup_challenges'))) { await pg.exec(sql); return {rows:[]}; }
+    if(!values && (sql.includes('CREATE TABLE users') || sql.includes('CREATE TABLE signup_challenges') || sql.includes('CREATE SEQUENCE broplay_public_id_seq'))) { await pg.exec(sql); return {rows:[]}; }
     return pg.query(sql,values);
   };
   db={query,transaction:work=>pg.transaction(tx=>work({query:async(sql,values)=>{
-    if(!values && (sql.includes('CREATE TABLE users') || sql.includes('CREATE TABLE signup_challenges'))) { await tx.exec(sql);return {rows:[]}; }
+    if(!values && (sql.includes('CREATE TABLE users') || sql.includes('CREATE TABLE signup_challenges') || sql.includes('CREATE SEQUENCE broplay_public_id_seq'))) { await tx.exec(sql);return {rows:[]}; }
     return tx.query(sql,values);
   }}))};
   await migrate(db);
@@ -37,6 +37,7 @@ describe('persistent account security',()=>{
     const registered=await accounts.register('ada@example.com','ada_lovelace','a strong password 123','Ada');
     const user=await accounts.session(registered.session);
     expect(user?.username).toBe('ada_lovelace');
+    expect(String(user?.public_id)).toMatch(/^\d{8}$/);
     expect(user?.verified_at).toBeNull();
     const saved=(await db.query('SELECT password_hash FROM users WHERE id=$1',[user!.id])).rows[0];
     expect(saved.password_hash).toMatch(/^\$argon2id\$/);
@@ -83,7 +84,7 @@ describe('persistent account security',()=>{
     await accounts.rate('test',2,60);await accounts.rate('test',2,60);
     await expect(accounts.rate('test',2,60)).rejects.toThrow('Too many');
     await migrate(db);
-    expect((await db.query('SELECT * FROM migrations')).rows).toHaveLength(3);
+    expect((await db.query('SELECT * FROM migrations')).rows).toHaveLength(4);
   });
   it('requires a verified email before creating an account and checks usernames twice',async()=>{
     const headers={'Content-Type':'application/json',Origin:'http://localhost:3000','X-Broplay-Request':'1'};
@@ -109,6 +110,8 @@ describe('persistent account security',()=>{
     const me=await fetch(base+'me',{headers:{Cookie:session}}).then(r=>r.json());
     expect(me.user.username).toBe(username);
     expect(me.user.verified_at).toBeTruthy();
+    expect(String(me.user.public_id)).toMatch(/^\d{8}$/);
+    expect(me.user.public_id).not.toBe((await db.query('SELECT public_id FROM users WHERE username=$1',['ada_lovelace'])).rows[0].public_id);
     expect((await fetch(base+'signup/username?username='+username).then(r=>r.json())).available).toBe(false);
     expect((await post('signup/complete',{name:'Another',password:'a strong password 123'},pending)).status).toBe(400);
     expect((await post('signup/start',{username,email:'another@example.com'})).status).toBe(409);

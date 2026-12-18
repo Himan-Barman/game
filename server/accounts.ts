@@ -6,7 +6,7 @@ import { buildEmail } from './email-template';
 export class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
-export type Account = { id: string; username: string; email: string; verified_at: string | null; role: 'player'|'admin'; display_name: string; avatar: string; bio: string };
+export type Account = { id: string; public_id: number; username: string; email: string; verified_at: string | null; role: 'player'|'admin'; display_name: string; avatar: string; bio: string };
 export const tokenHash = (value: string) => createHash('sha256').update(value).digest('hex');
 // @node-rs/argon2 exports Algorithm as an ambient const enum (Argon2id = 2).
 const passwordOptions = { algorithm: 2, memoryCost: 19456, timeCost: 2, parallelism: 1 };
@@ -151,7 +151,7 @@ export class Accounts {
 
   async session(token?: string): Promise<Account | null> {
     if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
-    const {rows} = await this.db.query<Account>(`SELECT u.id,u.username,u.email,u.verified_at,u.role,p.display_name,p.avatar,p.bio
+    const {rows} = await this.db.query<Account>(`SELECT u.id,u.public_id,u.username,u.email,u.verified_at,u.role,p.display_name,p.avatar,p.bio
       FROM sessions s JOIN users u ON u.id=s.user_id JOIN profiles p ON p.user_id=u.id
       WHERE s.token_hash=$1 AND s.expires_at>now() AND NOT u.suspended`,[tokenHash(token)]);
     return rows[0] ?? null;

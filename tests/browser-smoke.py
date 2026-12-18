@@ -3,6 +3,7 @@ Uses isolated test contexts, never an existing signed-in browser profile.
 Requires: pip install playwright; Chrome installed.
 """
 import json
+import re
 import os
 import time
 from pathlib import Path
@@ -49,6 +50,7 @@ def register(page,number):
     expect(page.get_by_text('Avatar updated.',exact=True)).to_be_visible()
     page.get_by_role('tab',name='Overview',exact=True).click()
     expect(page.get_by_role('heading',name='Player '+str(number),exact=True)).to_be_visible()
+    expect(page.locator('.account-player-id strong')).to_have_text(re.compile(r'^\d{8}$'))
     cookies=page.context.cookies()
     assert next(cookie for cookie in cookies if cookie['name']=='broplay_session')['httpOnly']
     assert not any(cookie['name']=='broplay_signup' for cookie in cookies)

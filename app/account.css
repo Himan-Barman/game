@@ -59,6 +59,8 @@
 .account-stats span { margin-top:8px; color:var(--color-text-muted); font-size:11px; }
 .account-avatar { display:grid; place-items:center; width:64px; height:64px; background:#243442; color:var(--color-blue); font-size:27px; border-radius:18px; }
 .account-avatar img { border-radius:inherit; }
+.account-player-id { display:flex; align-items:center; gap:8px; margin-top:12px; color:var(--color-text-muted); font-size:12px; }
+.account-player-id strong { color:var(--color-text); font-size:13px; letter-spacing:.08em; font-variant-numeric:tabular-nums; }
 .avatar-upload { display:grid; gap:10px; font-size:12px; margin-bottom:22px; color:var(--color-text-soft); }
 .avatar-upload small { color:var(--color-text-muted); }
 .avatar-options { display:flex; flex-wrap:wrap; gap:8px; border:0; padding:0; }

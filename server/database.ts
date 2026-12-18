@@ -37,7 +37,7 @@ export async function openDatabase() {
     const {PGlite}=await import('@electric-sql/pglite');
     const pg=new PGlite(process.env.DEV_DATABASE_DIR);
     const execute=async (target:Pick<typeof pg,'query'|'exec'>,sql:string,values?:any[])=>{
-      if(!values && (sql.includes('CREATE TABLE users') || sql.includes('CREATE TABLE signup_challenges'))) {await target.exec(sql);return {rows:[]};}
+      if(!values && (sql.includes('CREATE TABLE users') || sql.includes('CREATE TABLE signup_challenges') || sql.includes('CREATE SEQUENCE broplay_public_id_seq'))) {await target.exec(sql);return {rows:[]};}
       return target.query(sql,values);
     };
     const database:Database={
@@ -53,7 +53,7 @@ export async function migrate(db: Database) {
   await db.transaction(async sql => {
     await sql.query('CREATE TABLE IF NOT EXISTS migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
     await sql.query('LOCK TABLE migrations IN EXCLUSIVE MODE');
-    const migrations=['001_platform.sql','002_email_otp.sql','003_signup_challenges.sql'];
+    const migrations=['001_platform.sql','002_email_otp.sql','003_signup_challenges.sql','004_public_player_ids.sql'];
     for (const [index,filename] of migrations.entries()) {
       const version=index+1;
       const applied = await sql.query('SELECT version FROM migrations WHERE version=$1',[version]);
