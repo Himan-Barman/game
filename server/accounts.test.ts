@@ -1,6 +1,6 @@
 import { beforeAll, afterAll, describe, it, expect } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
-import { Accounts, tokenHash } from './accounts';
+import { Accounts, passwordHash, tokenHash } from './accounts';
 import { migrate, type Database, type Sql } from './database';
 import { createServer, type Server } from 'node:http';
 import { api } from './api';
@@ -14,6 +14,11 @@ let accounts: Accounts;
 let http:Server;
 let base:string;
 const mail: {email:string;purpose:string;token:string}[]=[];
+async function createAccount(email:string,username:string,password:string,name:string) {
+  const pending=await accounts.startSignup(username,email);
+  await accounts.verifySignup(pending,mail.at(-1)!.token);
+  return accounts.finishSignup(pending,name,password);
+}
 beforeAll(async()=>{
   pg=new PGlite();
   const query: Sql['query']=async (sql,values)=> {
@@ -33,20 +38,17 @@ beforeAll(async()=>{
 afterAll(async()=>{http.close();await pg.close();});
 
 describe('persistent account security',()=>{
-  it('hashes credentials, rejects duplicate identities, verifies one-use tokens and revokes reset sessions',async()=>{
-    const registered=await accounts.register('ada@example.com','ada_lovelace','a strong password 123','Ada');
+  it('hashes credentials, rejects duplicate identities and revokes reset sessions',async()=>{
+    const registered=await createAccount('ada@example.com','ada_lovelace','a strong password 123','Ada');
     const user=await accounts.session(registered.session);
     expect(user?.username).toBe('ada_lovelace');
     expect(String(user?.public_id)).toMatch(/^\d{8}$/);
-    expect(user?.verified_at).toBeNull();
+    expect(user?.verified_at).toBeTruthy();
     const saved=(await db.query('SELECT password_hash FROM users WHERE id=$1',[user!.id])).rows[0];
     expect(saved.password_hash).toMatch(/^\$argon2id\$/);
     expect((await db.query('SELECT token_hash FROM sessions')).rows[0].token_hash).toBe(tokenHash(registered.session));
-    await expect(accounts.register('ada@example.com','different','a strong password 123','Ada')).rejects.toThrow('unavailable');
+    await expect(accounts.startSignup('different','ada@example.com')).rejects.toThrow('already in use');
     await expect(accounts.login('ada@example.com','wrong')).rejects.toThrow('incorrect');
-    await accounts.verifyOtp(user!.id,mail[0].token);
-    expect((await accounts.session(registered.session))?.verified_at).toBeTruthy();
-    await expect(accounts.verifyOtp(user!.id,mail[0].token)).rejects.toThrow('expired');
     await accounts.forgot('ada@example.com');
     const reset=mail.at(-1)!;
     await accounts.consumeToken(reset.token,'reset','another strong password 123');
@@ -66,17 +68,22 @@ describe('persistent account security',()=>{
     expect(await accounts.session(replacement)).toBeNull();
     await expect(accounts.login('ada@example.com','third strong password 123')).rejects.toThrow('unavailable');
   });
-  it('limits wrong email codes and replaces them on resend',async()=>{
-    const created=await accounts.register('otp@example.com','otp_player','a strong password 123','OTP Player');
-    const user=(await accounts.session(created.session))!;
+  it('supports verification for a legacy unverified account with limited code attempts',async()=>{
+    const id=randomUUID();
+    await db.query('INSERT INTO users(id,username,email,password_hash) VALUES($1,$2,$3,$4)',[id,'otp_player','otp@example.com',await passwordHash('a strong password 123')]);
+    await db.query('INSERT INTO profiles(user_id,display_name) VALUES($1,$2)',[id,'OTP Player']);
+    await db.query('INSERT INTO preferences(user_id) VALUES($1)',[id]);
+    const session=await accounts.newSession(id);
+    const user=(await accounts.session(session))!;
+    await accounts.sendOtp(user.id,user.email);
     const first=mail.at(-1)!.token;
     expect(first).toMatch(/^\d{6}$/);
     for(let attempt=0;attempt<5;attempt++) await expect(accounts.verifyOtp(user.id,first==='000000'?'000001':'000000')).rejects.toThrow('incorrect');
     await expect(accounts.verifyOtp(user.id,first)).rejects.toThrow('expired');
     await accounts.sendOtp(user.id,user.email);
-    const response=await fetch(base+'verify-email',{method:'POST',headers:{Cookie:`broplay_session=${created.session}`,Origin:'http://localhost:3000','X-Broplay-Request':'1','Content-Type':'application/json'},body:JSON.stringify({code:mail.at(-1)!.token})});
+    const response=await fetch(base+'verify-email',{method:'POST',headers:{Cookie:`broplay_session=${session}`,Origin:'http://localhost:3000','X-Broplay-Request':'1','Content-Type':'application/json'},body:JSON.stringify({code:mail.at(-1)!.token})});
     expect(response.status).toBe(200);
-    expect((await accounts.session(created.session))?.verified_at).toBeTruthy();
+    expect((await accounts.session(session))?.verified_at).toBeTruthy();
   });
   it('rolls back transactions and enforces a persistent request limit',async()=>{
     await expect(db.transaction(async sql=>{await sql.query("INSERT INTO games VALUES('test','Test')");throw new Error('rollback');})).rejects.toThrow('rollback');
@@ -129,11 +136,25 @@ describe('persistent account security',()=>{
     await accounts.cancelSignup(pending);
     expect((await accounts.signupStatus(pending)).stage).toBe(0);
   });
+  it('does not reserve usernames or emails for abandoned sign ups',async()=>{
+    const first=await accounts.startSignup('free_name','free@example.com');
+    const second=await accounts.startSignup('free_name','another-free@example.com');
+    const third=await accounts.startSignup('another_name','free@example.com');
+    expect(await accounts.usernameAvailable('free_name')).toBe(true);
+    expect((await db.query('SELECT id FROM users WHERE username=$1 OR email=$2',['free_name','free@example.com'])).rows).toHaveLength(0);
+    await accounts.cancelSignup(second);
+    await accounts.cancelSignup(third);
+    const final=await accounts.startSignup('free_name','free@example.com');
+    await accounts.verifySignup(final,mail.at(-1)!.token);
+    await accounts.finishSignup(final,'Free Player','a strong password 123');
+    expect((await accounts.signupStatus(first)).stage).toBe(0);
+    expect((await db.query('SELECT 1 FROM signup_challenges WHERE username=$1 OR email=$2',['free_name','free@example.com'])).rows).toHaveLength(0);
+  });
   it('rejects a username claimed while the email code was being verified',async()=>{
     const pending=await accounts.startSignup('race_player','race@example.com');
     await accounts.verifySignup(pending,mail.at(-1)!.token);
-    await accounts.register('winner@example.com','race_player','a strong password 123','Winner');
-    await expect(accounts.finishSignup(pending,'Late Player','a strong password 123')).rejects.toThrow('already in use');
+    await createAccount('winner@example.com','race_player','a strong password 123','Winner');
+    await expect(accounts.finishSignup(pending,'Late Player','a strong password 123')).rejects.toThrow('now in use');
     expect((await db.query('SELECT username,email FROM users WHERE username=$1',['race_player'])).rows[0].email).toBe('winner@example.com');
     await accounts.cancelSignup(pending);
   });
@@ -141,7 +162,7 @@ describe('persistent account security',()=>{
     const rejected=await fetch(base+'signup/start',{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://attacker.example'},body:'{}'});
     expect(rejected.status).toBe(403);
     expect((await fetch(base+'admin')).status).toBe(401);
-    const created=await accounts.register('ben@example.com','ben_player','a secure phrase 123','Ben');
+    const created=await createAccount('ben@example.com','ben_player','a secure phrase 123','Ben');
     const cookie=`broplay_session=${created.session}`;
     expect((await fetch(base+'admin',{headers:{Cookie:cookie}})).status).toBe(403);
     const me=await fetch(base+'me',{headers:{Cookie:cookie}}).then(response=>response.json());
@@ -174,10 +195,8 @@ describe('persistent account security',()=>{
     expect((await db.query('SELECT * FROM matches WHERE id=$1',[room.matchId])).rows).toHaveLength(1);
   });
   it('persists friend requests, blocking, reports, and audited administrator actions',async()=>{
-    const claire=await accounts.register('claire@example.com','claire','a long test password','Claire');
-    await accounts.verifyOtp((await accounts.session(claire.session))!.id,mail.at(-1)!.token);
-    const dan=await accounts.register('dan@example.com','dan_player','a long test password','Dan');
-    await accounts.verifyOtp((await accounts.session(dan.session))!.id,mail.at(-1)!.token);
+    const claire=await createAccount('claire@example.com','claire','a long test password','Claire');
+    const dan=await createAccount('dan@example.com','dan_player','a long test password','Dan');
     const c=(await accounts.session(claire.session))!,d=(await accounts.session(dan.session))!;
     const post=(path:string,session:string,data:unknown)=>fetch(base+path,{method:'POST',headers:{Cookie:`broplay_session=${session}`,Origin:'http://localhost:3000','X-Broplay-Request':'1','Content-Type':'application/json'},body:JSON.stringify(data)});
     expect((await post('friends/request',claire.session,{username:d.username})).status).toBe(200);

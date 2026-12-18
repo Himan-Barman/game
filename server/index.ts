@@ -36,6 +36,7 @@ const port = Number(process.env.GAME_SERVER_PORT ?? 2567);
 const dataFile = process.env.DATA_FILE;
 const connection = await openDatabase();
 const accounts = connection ? new Accounts(connection.database,mailer,emailEnabled) : null;
+if (accounts) setInterval(()=>{void accounts.db.query('DELETE FROM signup_challenges WHERE expires_at<=now()').catch(()=>{});},60_000).unref();
 const store = connection ? new GameStore(connection.database) : null;
 let queue: Promise<void> = Promise.resolve();
 let storageFailed=false;

@@ -92,47 +92,27 @@ export class Accounts {
     if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new HttpError(400,'Start sign up again to create your account.');
     const digest=await passwordHash(password);
     const id=randomUUID();
-    let account: {email:string;session:string};
+    let account: {email:string;username:string;session:string};
     try {
       account=await this.db.transaction(async sql=>{
         const {rows}=await sql.query('DELETE FROM signup_challenges WHERE token_hash=$1 AND verified_at IS NOT NULL AND expires_at>now() RETURNING username,email',[tokenHash(token)]);
         const challenge=rows[0];
-        if (!challenge) throw new HttpError(400,'Verify your email before creating an account.');
+        if (!challenge) throw new HttpError(400,'This sign up expired or its username or email is now in use. Start again.');
         await sql.query('INSERT INTO users(id,username,email,password_hash,verified_at) VALUES($1,$2,$3,$4,now())',[id,challenge.username,challenge.email,digest]);
         await sql.query('INSERT INTO profiles(user_id,display_name) VALUES($1,$2)',[id,name]);
         await sql.query('INSERT INTO preferences(user_id) VALUES($1)',[id]);
-        return {email:challenge.email as string,session:await this.newSession(id,sql)};
+        return {email:challenge.email as string,username:challenge.username as string,session:await this.newSession(id,sql)};
       });
     } catch(error) {
       if ((error as {code?:string}).code==='23505') throw new HttpError(409,'That username or email is already in use. Start sign up again.');
       throw error;
     }
+    try { await this.db.query('DELETE FROM signup_challenges WHERE username=$1 OR email=$2',[account.username,account.email]); }
+    catch { /* Account and session have already committed. Expired challenges are cleaned separately. */ }
     let welcomeSent=false;
     try { await this.mailer(account.email,'welcome','',name);welcomeSent=true; }
     catch { /* The account is complete even if a welcome email is delayed. */ }
     return {session:account.session,welcomeSent};
-  }
-
-  async register(email: string, username: string, password: string, name: string) {
-    const id = randomUUID();
-    const digest = await passwordHash(password);
-    try {
-      await this.db.transaction(async sql => {
-        await sql.query('INSERT INTO users(id,username,email,password_hash) VALUES($1,$2,$3,$4)',[id,username,email,digest]);
-        await sql.query('INSERT INTO profiles(user_id,display_name) VALUES($1,$2)',[id,name]);
-        await sql.query('INSERT INTO preferences(user_id) VALUES($1)',[id]);
-      });
-    } catch (error) {
-      if ((error as {code?:string}).code === '23505') throw new HttpError(409,'That email or username is unavailable.');
-      throw error;
-    }
-    const session = await this.newSession(id);
-    let verificationSent = false;
-    if (this.mailEnabled) {
-      try { await this.sendOtp(id,email); verificationSent = true; }
-      catch { /* Account remains usable and verification can be retried. */ }
-    }
-    return { session, verificationSent };
   }
 
   async login(email: string, password: string) {
