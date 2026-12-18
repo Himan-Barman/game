@@ -17,11 +17,11 @@ const mail: {email:string;purpose:string;token:string}[]=[];
 beforeAll(async()=>{
   pg=new PGlite();
   const query: Sql['query']=async (sql,values)=> {
-    if(!values && sql.includes('CREATE TABLE users')) { await pg.exec(sql); return {rows:[]}; }
+    if(!values && (sql.includes('CREATE TABLE users') || sql.includes('CREATE TABLE signup_challenges'))) { await pg.exec(sql); return {rows:[]}; }
     return pg.query(sql,values);
   };
   db={query,transaction:work=>pg.transaction(tx=>work({query:async(sql,values)=>{
-    if(!values && sql.includes('CREATE TABLE users')) { await tx.exec(sql);return {rows:[]}; }
+    if(!values && (sql.includes('CREATE TABLE users') || sql.includes('CREATE TABLE signup_challenges'))) { await tx.exec(sql);return {rows:[]}; }
     return tx.query(sql,values);
   }}))};
   await migrate(db);
@@ -83,16 +83,63 @@ describe('persistent account security',()=>{
     await accounts.rate('test',2,60);await accounts.rate('test',2,60);
     await expect(accounts.rate('test',2,60)).rejects.toThrow('Too many');
     await migrate(db);
-    expect((await db.query('SELECT * FROM migrations')).rows).toHaveLength(2);
+    expect((await db.query('SELECT * FROM migrations')).rows).toHaveLength(3);
+  });
+  it('requires a verified email before creating an account and checks usernames twice',async()=>{
+    const headers={'Content-Type':'application/json',Origin:'http://localhost:3000','X-Broplay-Request':'1'};
+    const post=(path:string,data:unknown,cookie='')=>fetch(base+path,{method:'POST',headers:{...headers,Cookie:cookie},body:JSON.stringify(data)});
+    const username='new_player';
+    expect((await fetch(base+'signup/username?username='+username).then(r=>r.json())).available).toBe(true);
+    const start=await post('signup/start',{username,email:'new@example.com'});
+    expect(start.status).toBe(201);
+    const pending=start.headers.getSetCookie()[0].split(';')[0];
+    expect(start.headers.getSetCookie()[0]).toContain('HttpOnly');
+    expect((await db.query('SELECT 1 FROM users WHERE username=$1',[username])).rows).toHaveLength(0);
+    expect((await post('signup/complete',{name:'New Player',password:'a strong password 123'},pending)).status).toBe(400);
+    const code=mail.at(-1)!.token;
+    expect(mail.at(-1)!.purpose).toBe('signup');
+    expect(code).toMatch(/^\d{6}$/);
+    expect((await post('signup/verify',{code:code==='000000'?'000001':'000000'},pending)).status).toBe(400);
+    expect((await post('signup/verify',{code},pending)).status).toBe(200);
+    const complete=await post('signup/complete',{name:'New Player',password:'a strong password 123'},pending);
+    expect(complete.status).toBe(201);
+    expect((await complete.json()).welcomeSent).toBe(true);
+    expect(mail.at(-1)!.purpose).toBe('welcome');
+    const session=complete.headers.getSetCookie().find(value=>value.startsWith('broplay_session='))!.split(';')[0];
+    const me=await fetch(base+'me',{headers:{Cookie:session}}).then(r=>r.json());
+    expect(me.user.username).toBe(username);
+    expect(me.user.verified_at).toBeTruthy();
+    expect((await fetch(base+'signup/username?username='+username).then(r=>r.json())).available).toBe(false);
+    expect((await post('signup/complete',{name:'Another',password:'a strong password 123'},pending)).status).toBe(400);
+    expect((await post('signup/start',{username,email:'another@example.com'})).status).toBe(409);
+    expect((await post('register',{email:'bypass@example.com',username:'bypass',name:'Bypass',password:'a strong password 123'})).status).toBe(410);
+  });
+  it('locks a pending sign up after five wrong codes and accepts a new code',async()=>{
+    const pending=await accounts.startSignup('locked_player','locked@example.com');
+    const first=mail.at(-1)!.token;
+    const wrong=first==='000000'?'000001':'000000';
+    for(let attempt=0;attempt<5;attempt++) await expect(accounts.verifySignup(pending,wrong)).rejects.toThrow('incorrect');
+    await expect(accounts.verifySignup(pending,first)).rejects.toThrow('expired');
+    await accounts.resendSignup(pending);
+    await accounts.verifySignup(pending,mail.at(-1)!.token);
+    expect((await accounts.signupStatus(pending)).stage).toBe(2);
+    await accounts.cancelSignup(pending);
+    expect((await accounts.signupStatus(pending)).stage).toBe(0);
+  });
+  it('rejects a username claimed while the email code was being verified',async()=>{
+    const pending=await accounts.startSignup('race_player','race@example.com');
+    await accounts.verifySignup(pending,mail.at(-1)!.token);
+    await accounts.register('winner@example.com','race_player','a strong password 123','Winner');
+    await expect(accounts.finishSignup(pending,'Late Player','a strong password 123')).rejects.toThrow('already in use');
+    expect((await db.query('SELECT username,email FROM users WHERE username=$1',['race_player'])).rows[0].email).toBe('winner@example.com');
+    await accounts.cancelSignup(pending);
   });
   it('rejects CSRF and protects administrative routes using the server role',async()=>{
-    const rejected=await fetch(base+'register',{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://attacker.example'},body:'{}'});
+    const rejected=await fetch(base+'signup/start',{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://attacker.example'},body:'{}'});
     expect(rejected.status).toBe(403);
     expect((await fetch(base+'admin')).status).toBe(401);
-    const registration=await fetch(base+'register',{method:'POST',headers:{'Content-Type':'application/json',Origin:'http://localhost:3000','X-Broplay-Request':'1'},body:JSON.stringify({email:'ben@example.com',username:'ben_player',name:'Ben',password:'a secure phrase 123',role:'admin'})});
-    expect(registration.status).toBe(201);
-    const cookie=registration.headers.get('set-cookie')!;
-    expect(cookie).toContain('HttpOnly');expect(cookie).toContain('SameSite=Lax');
+    const created=await accounts.register('ben@example.com','ben_player','a secure phrase 123','Ben');
+    const cookie=`broplay_session=${created.session}`;
     expect((await fetch(base+'admin',{headers:{Cookie:cookie}})).status).toBe(403);
     const me=await fetch(base+'me',{headers:{Cookie:cookie}}).then(response=>response.json());
     expect(me.user.role).toBe('player');

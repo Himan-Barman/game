@@ -9,9 +9,10 @@ const password = z.string().min(12).max(128);
 const username = z.string().trim().toLowerCase().regex(/^[a-z0-9_]{3,24}$/);
 const token = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const id = z.string().uuid();
-export function sessionCookie(req: IncomingMessage) {
-  return req.headers.cookie?.split(';').map(part=>part.trim()).find(part=>part.startsWith('broplay_session='))?.slice(16);
+function readCookie(req:IncomingMessage,name:string) {
+  return req.headers.cookie?.split(';').map(part=>part.trim()).find(part=>part.startsWith(`${name}=`))?.slice(name.length+1);
 }
+export const sessionCookie=(req:IncomingMessage)=>readCookie(req,'broplay_session');
 async function body(req: IncomingMessage) {
   if (!req.headers['content-type']?.startsWith('application/json')) throw new HttpError(415,'JSON is required.');
   let text = '';
@@ -29,7 +30,13 @@ export function api(accounts: Accounts, origin: string, live: { rooms: () => unk
     const route = url.pathname.replace(/^\/api\//,'');
     const write = req.method === 'POST';
     const json = (data: unknown, status = 200) => { res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}); res.end(JSON.stringify(data)); };
-    const cookie = (value: string) => res.setHeader('Set-Cookie',`broplay_session=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${value ? 2592000 : 0}${origin.startsWith('https:') ? '; Secure' : ''}`);
+    const setCookie=(name:string,value:string,maxAge:number,path:string)=>{
+      const existing=res.getHeader('Set-Cookie');
+      const values=existing===undefined?[]:Array.isArray(existing)?existing:[String(existing)];
+      res.setHeader('Set-Cookie',[...values,`${name}=${value}; HttpOnly; SameSite=Lax; Path=${path}; Max-Age=${value?maxAge:0}${origin.startsWith('https:')?'; Secure':''}`]);
+    };
+    const cookie=(value:string)=>setCookie('broplay_session',value,2592000,'/');
+    const signupCookie=(value:string)=>setCookie('broplay_signup',value,1800,'/api/signup');
     try {
       if (!['GET','POST'].includes(req.method ?? '')) throw new HttpError(405,'Method not allowed.');
       // Every mutation requires an exact trusted Origin and a non-simple header.
@@ -39,13 +46,33 @@ export function api(accounts: Accounts, origin: string, live: { rooms: () => unk
       const data = write ? await body(req) : {};
       const session = sessionCookie(req);
       if (route === 'config' && !write) return json({accounts:true,email:accounts.mailEnabled});
-      if (['register','login','forgot-password','reset-password','verify-email'].includes(route) && write) {
-        await accounts.rate(`auth:${address}`,15,900);
-        if (route === 'register') {
-          const input = z.object({email,username,password,name:z.string().trim().min(1).max(24)}).parse(data);
-          const result = await accounts.register(input.email,input.username,input.password,input.name);
-          cookie(result.session); return json({ok:true,verificationSent:result.verificationSent},201);
+      if (route==='signup/username' && !write) {
+        await accounts.rate(`username:${address}`,30,60);
+        return json({available:await accounts.usernameAvailable(username.parse(url.searchParams.get('username')))});
+      }
+      if (route==='signup/status' && !write) return json(await accounts.signupStatus(readCookie(req,'broplay_signup')));
+      if (route.startsWith('signup/') && write) {
+        await accounts.rate(`auth:${address}`,20,900);
+        const pending=readCookie(req,'broplay_signup');
+        if (route==='signup/start') {
+          const input=z.object({username,email}).parse(data);
+          await accounts.cancelSignup(pending);
+          signupCookie(await accounts.startSignup(input.username,input.email));
+          return json({ok:true},201);
         }
+        if (route==='signup/resend') {await accounts.resendSignup(pending);return json({ok:true});}
+        if (route==='signup/verify') {await accounts.verifySignup(pending,z.object({code:z.string().regex(/^\d{6}$/)}).parse(data).code);return json({ok:true});}
+        if (route==='signup/complete') {
+          const input=z.object({name:z.string().trim().min(1).max(24),password}).parse(data);
+          const result=await accounts.finishSignup(pending,input.name,input.password);
+          signupCookie('');cookie(result.session);
+          return json({ok:true,welcomeSent:result.welcomeSent},201);
+        }
+        if (route==='signup/cancel') {await accounts.cancelSignup(pending);signupCookie('');return json({ok:true});}
+      }
+      if (route==='register' && write) throw new HttpError(410,'Use the verified sign up flow.');
+      if (['login','forgot-password','reset-password','verify-email'].includes(route) && write) {
+        await accounts.rate(`auth:${address}`,15,900);
         if (route === 'login') {
           const input=z.object({email,password:z.string().min(1).max(128)}).parse(data);
           await accounts.rate(`login:${tokenHash(input.email)}`,10,900);

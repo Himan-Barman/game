@@ -1,20 +1,25 @@
 import { createServer } from 'node:http';
 import { randomBytes, randomInt, randomUUID, createHmac } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { WebSocketServer, WebSocket } from 'ws';
 import { z } from 'zod';
 import { chooseBotMove, createGame, legalMoves, move, resign, roll, type LudoState } from '../lib/ludo';
 
 import { openDatabase, migrate } from './database';
-import { Accounts, resendMailer } from './accounts';
+import { Accounts, resendMailer, type Mailer } from './accounts';
 import { api, sessionCookie } from './api';
 import { GameStore, newMatchId } from './game-store';
 
 import { EmailVerification, sendVerification } from './email-verification';
 async function main() {
-const verification = new EmailVerification(sendVerification);
-const emailEnabled = Boolean(process.env.RESEND_API_KEY && process.env.RESEND_FROM);
+const allowedOrigin = process.env.ALLOWED_ORIGIN ?? 'http://localhost:3000';
+const devMailboxFile=process.env.NODE_ENV!=='production'?process.env.DEV_MAILBOX_FILE:undefined;
+const mailer:Mailer=devMailboxFile
+  ? async(email,purpose,token,name)=>{appendFileSync(devMailboxFile,JSON.stringify({email,purpose,token,name})+'\n',{encoding:'utf8',mode:0o600});}
+  : resendMailer(allowedOrigin);
+const verification = new EmailVerification(devMailboxFile ? (email,code)=>mailer(email,'verify',code) : sendVerification);
+const emailEnabled = Boolean(devMailboxFile || (process.env.RESEND_API_KEY && process.env.RESEND_FROM));
 type Guest = { id: string; secret: string; name: string; verifiedEmail?: string; accountId?: string };
 type Member = { id: string; name: string; ready: boolean; bot?: boolean };
 type Room = { code: string; capacity: number; private: boolean; host: string; members: Member[]; state?: LudoState; matchId?: string; lastAction?: {id:string;version:number}; chat: { id: string; playerId?: string; name: string; text: string; time: number }[]; deadline?: number; timer?: NodeJS.Timeout; actions: Set<string> };
@@ -27,11 +32,10 @@ function voicePeers(room: Room) {
   for(const id of ids) {const socket=sockets.get(id);if(socket)send(socket,{type:'voicePeers',ids});}
 }
 const socketGuests = new WeakMap<WebSocket, Guest>();
-const allowedOrigin = process.env.ALLOWED_ORIGIN ?? 'http://localhost:3000';
 const port = Number(process.env.GAME_SERVER_PORT ?? 2567);
 const dataFile = process.env.DATA_FILE;
 const connection = await openDatabase();
-const accounts = connection ? new Accounts(connection.database,resendMailer(allowedOrigin),emailEnabled) : null;
+const accounts = connection ? new Accounts(connection.database,mailer,emailEnabled) : null;
 const store = connection ? new GameStore(connection.database) : null;
 let queue: Promise<void> = Promise.resolve();
 let storageFailed=false;

@@ -42,6 +42,12 @@
 .auth-step-note { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:14px; border:1px solid var(--color-border); border-radius:8px; color:var(--color-text-muted); font-size:12px; }
 .auth-step-note strong { color:var(--color-text); overflow-wrap:anywhere; }
 .auth-step-note button { margin-left:auto; border:0; background:none; color:var(--color-blue); font-size:12px; }
+.signup-progress { display:grid; grid-template-columns:repeat(3,1fr); gap:5px; margin:-8px 0 20px; }
+.signup-progress span { height:3px; border-radius:9px; background:var(--color-border-strong); }
+.signup-progress span.is-active { background:var(--color-blue); }
+.signup-available { color:var(--color-mint)!important; }
+.signup-unavailable { color:#f08896!important; }
+.signup-verified { display:flex; align-items:center; gap:8px; color:var(--color-mint); font-size:12px; font-weight:700; overflow-wrap:anywhere; }
 .account-content h1 { font:600 34px var(--font-display); letter-spacing:-.04em; margin:0 0 8px; }
 .account-content>.account-description { color:var(--color-text-muted); font-size:14px; margin-bottom:30px; }
 .account-panel { padding:26px; border:1px solid var(--color-border); border-radius:12px; background:var(--color-surface); margin-bottom:20px; }
@@ -102,6 +108,7 @@
   .auth-card .account-form label { gap:4px; }
   .auth-card .account-form small { font-size:10px; }
   .auth-card .auth-switch { margin-top:12px; padding-top:12px; }
+  .auth-card .signup-progress { margin:-3px 0 12px; }
   .auth-intro { transform:scale(.88); transform-origin:center left; }
   .account-content--single>.account-kicker,.account-content--single>.account-description { display:none; }
   .account-content--single h1 { font-size:27px; margin-bottom:12px; }
@@ -124,6 +131,7 @@
   .auth-card .account-form small { display:none; }
   .auth-card .ui-input { min-height:39px; }
   .auth-card .auth-switch { margin-top:8px; padding-top:8px; }
+  .auth-card .signup-progress { margin:0 0 8px; }
   .account-layout { gap:4px; padding-block:4px; }
   .account-nav { flex-wrap:nowrap; justify-content:space-between; }
   .account-nav a { padding:6px; font-size:11px; }

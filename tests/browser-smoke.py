@@ -13,17 +13,33 @@ shots=Path('data/screenshots')
 shots.mkdir(parents=True,exist_ok=True)
 suffix=str(int(time.time()))
 errors=[]
+mailbox=Path(os.environ.get('DEV_MAILBOX_FILE','data/dev-email.jsonl'))
+
+def latest_mail(email,purpose):
+    assert mailbox.exists(),f'Dev mailbox missing: {mailbox}'
+    messages=[json.loads(line) for line in mailbox.read_text(encoding='utf-8').splitlines()]
+    return next(item for item in reversed(messages) if item['email']==email and item['purpose']==purpose)
 
 def register(page,number):
     page.goto(BASE+'/register')
-    page.get_by_label('Display name',exact=True).fill('Player '+str(number))
     page.get_by_label('Username',exact=True).fill('qa_'+suffix+'_'+str(number))
-    page.get_by_label('Email',exact=True).fill('qa'+suffix+str(number)+'@example.com')
-    page.get_by_role('button',name='Continue',exact=True).click()
+    email='qa'+suffix+str(number)+'@example.com'
+    page.get_by_label('Email',exact=True).fill(email)
+    page.get_by_role('button',name='Email me a code',exact=True).click()
+    expect(page.get_by_label('Verification code',exact=True)).to_be_visible()
+    page.reload()
+    expect(page.get_by_label('Verification code',exact=True)).to_be_visible()
+    page.get_by_label('Verification code',exact=True).fill(latest_mail(email,'signup')['token'])
+    page.get_by_role('button',name='Verify email',exact=True).click()
+    expect(page.get_by_label('Display name',exact=True)).to_be_visible()
+    page.reload()
+    expect(page.get_by_label('Display name',exact=True)).to_be_visible()
+    page.get_by_label('Display name',exact=True).fill('Player '+str(number))
     page.get_by_label('Password',exact=True).fill('Test only password 2026!')
     page.get_by_label('Confirm password',exact=True).fill('Test only password 2026!')
     page.get_by_role('button',name='Create account',exact=True).click()
     page.wait_for_url('**/profile?setup=1')
+    assert latest_mail(email,'welcome')
     page.get_by_label('About you',exact=True).fill('Always up for a good game.')
     page.get_by_role('button',name='Save details',exact=True).click()
     expect(page.get_by_text('Saved.',exact=True)).to_be_visible()
@@ -35,6 +51,7 @@ def register(page,number):
     expect(page.get_by_role('heading',name='Player '+str(number),exact=True)).to_be_visible()
     cookies=page.context.cookies()
     assert next(cookie for cookie in cookies if cookie['name']=='broplay_session')['httpOnly']
+    assert not any(cookie['name']=='broplay_signup' for cookie in cookies)
 
 with sync_playwright() as p:
     browser=p.chromium.launch(channel='chrome',headless=True,args=[
@@ -107,4 +124,4 @@ with sync_playwright() as p:
         a.screenshot(path=str(shots/f'game-{width}.png'))
     assert not errors,errors
     browser.close()
-    print(json.dumps({'passed':True,'checks':['registration','profile details and avatar','HttpOnly sessions','private room','independent clients','text chat','authoritative dice','WebGL animation','WebRTC peers','mute','push-to-talk','reconnect','password change','desktop and mobile overflow'],'consoleErrors':errors}))
+    print(json.dumps({'passed':True,'checks':['verified registration and welcome email','profile details and avatar','HttpOnly sessions','private room','independent clients','text chat','authoritative dice','WebGL animation','WebRTC peers','mute','push-to-talk','reconnect','password change','desktop and mobile overflow'],'consoleErrors':errors}))

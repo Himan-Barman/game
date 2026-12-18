@@ -1,4 +1,5 @@
 import { randomInt, createHash, timingSafeEqual } from 'node:crypto';
+import { buildEmail } from './email-template';
 
 type Challenge = { email: string; digest: Buffer; expires: number; attempts: number };
 const digest = (input: string) => createHash('sha256').update(input).digest();
@@ -36,10 +37,11 @@ export class EmailVerification {
 }
 
 export async function sendVerification(email: string, code: string) {
+  const message=buildEmail('verify',process.env.ALLOWED_ORIGIN ?? 'http://localhost:3000',code);
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: 'Bearer ' + process.env.RESEND_API_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: process.env.RESEND_FROM, to: [email], subject: 'Verify your Bro Play email', text: 'Your code is ' + code + '. It expires in 10 minutes. If you did not request it, ignore this message.' }),
+    body: JSON.stringify({ from: process.env.RESEND_FROM, to: [email], ...message }),
     signal: AbortSignal.timeout(8000),
   });
   if (!response.ok) throw new Error('Email delivery is unavailable. Try again later.');
