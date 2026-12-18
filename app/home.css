@@ -17,7 +17,7 @@
 .home-section-title h2 { margin: 0; font: 600 24px var(--font-display); letter-spacing: -.035em; }
 .home-section-title > span { color: var(--color-text-muted); font-size: 12px; }
 .home-modes { padding: 32px 0 56px; }
-.home-mode-list { display: grid; grid-template-columns: repeat(2,1fr); gap: 1px; background: var(--color-border); border: 1px solid var(--color-border); border-radius: 12px; overflow: hidden; }
+.home-mode-list { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1px; background: var(--color-border); border: 1px solid var(--color-border); border-radius: 12px; overflow: hidden; }
 .home-mode { display: flex; align-items: center; gap: 20px; padding: 26px; background: var(--color-surface); transition: background .15s; }
 .home-mode:hover { background: var(--color-surface-hover); }
 .home-mode > svg:first-child { color: var(--color-blue); }
