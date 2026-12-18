@@ -169,11 +169,27 @@ export function api(accounts: Accounts, origin: string, live: { rooms: () => unk
         const blocks=await db.query('SELECT u.id,u.username FROM blocks b JOIN users u ON u.id=b.target WHERE b.owner=$1',[user.id]);
         return json({friends:rows.map(friend=>({...friend,online:friend.accepted && live.online(friend.id)})),invitations:invites.rows,blocks:blocks.rows});
       }
+      if (route === 'players/search' && !write) {
+        await accounts.rate(`player-search:${user.id}`,30,60);
+        const term=(url.searchParams.get('q') ?? '').trim().toLowerCase().replace(/^@/,'');
+        if(!/^[a-z0-9_]{2,24}$/.test(term)) return json({players:[]});
+        const players=(await db.query(`SELECT u.id,u.public_id,u.username,p.display_name,p.avatar,
+          f.accepted,f.sender=$1 AS outgoing
+          FROM users u JOIN profiles p ON p.user_id=u.id
+          LEFT JOIN LATERAL (SELECT accepted,sender FROM friendships
+            WHERE (sender=u.id AND recipient=$1) OR (sender=$1 AND recipient=u.id)
+            ORDER BY accepted DESC LIMIT 1) f ON true
+          WHERE u.id<>$1 AND NOT u.suspended
+            AND (u.public_id::text=$2 OR left(u.username,length($2))=$2)
+            AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.owner=$1 AND b.target=u.id) OR (b.owner=u.id AND b.target=$1))
+          ORDER BY (u.public_id::text=$2) DESC,u.username LIMIT 10`,[user.id,term])).rows;
+        return json({players});
+      }
       if (route === 'friends/request' && write) {
         if (!user.verified_at) throw new HttpError(403,'Verify your email before sending friend requests.');
         await accounts.rate(`friend:${user.id}`,20,3600);
-        const input=z.object({username}).parse(data);
-        const target=(await db.query('SELECT id FROM users WHERE username=$1 AND NOT suspended',[input.username])).rows[0];
+        const lookup=z.string().trim().toLowerCase().regex(/^(?:@?[a-z0-9_]{3,24}|\d{8})$/).parse(data.player ?? data.username).replace(/^@/,'');
+        const target=(await db.query('SELECT id FROM users WHERE (username=$1 OR public_id::text=$1) AND NOT suspended',[lookup])).rows[0];
         if (!target || target.id===user.id) throw new HttpError(400,'Player is unavailable.');
         await db.transaction(async sql=>{
           const blocked=await sql.query('SELECT 1 FROM blocks WHERE (owner=$1 AND target=$2) OR (owner=$2 AND target=$1)',[user.id,target.id]);
@@ -201,7 +217,7 @@ export function api(accounts: Accounts, origin: string, live: { rooms: () => unk
         return json({ok:true});
       }
       if (route === 'invite' && write) {
-        const input=z.object({id,code:z.string().regex(/^[A-F0-9]{10}$/)}).parse(data);
+        const input=z.object({id,code:z.string().regex(/^(?:\d{6}|[A-F0-9]{10})$/)}).parse(data);
         await accounts.rate(`invite:${user.id}`,20,600);
         const result=await db.query(`INSERT INTO invitations(id,sender,recipient,room_code)
           SELECT $1,$2,$3,$4 WHERE EXISTS(SELECT 1 FROM friendships WHERE accepted AND ((sender=$2 AND recipient=$3) OR (sender=$3 AND recipient=$2)))

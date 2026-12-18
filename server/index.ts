@@ -73,7 +73,7 @@ const input = z.discriminatedUnion('type', [
   z.object({ type: z.literal('hello'), id: z.string().optional(), secret: z.string().optional(), name: z.string().max(24).optional() }),
   z.object({ type: z.literal('create'), capacity: z.number().int().min(2).max(6) }),
   z.object({ type: z.literal('find'), capacity: z.number().int().min(2).max(6) }),
-  z.object({ type: z.literal('join'), code: z.string().length(10) }),
+  z.object({ type: z.literal('join'), code: z.string().regex(/^(?:\d{6}|[A-Fa-f0-9]{10})$/) }),
   z.object({ type: z.literal('ready'), value: z.boolean() }),
   z.object({ type: z.literal('addBot') }),
   z.object({ type: z.literal('start') }),
@@ -109,7 +109,17 @@ async function broadcast(room: Room) {
     if(socket) send(socket,{...payload,chat:room.chat.filter(message=>!hidden.has(message.id) && !blocked.get(m.id)?.has(message.playerId ?? ''))});
   }
 }
-function code(): string { let c: string; do { c = randomBytes(5).toString('hex').toUpperCase(); } while (rooms.has(c)); return c; }
+function publicCode(): string { let c: string; do { c = randomBytes(5).toString('hex').toUpperCase(); } while (rooms.has(c)); return c; }
+async function privateCode(): Promise<string> {
+  for(let attempt=0;attempt<40;attempt++) {
+    const candidate=String(randomInt(100000,1000000));
+    if(rooms.has(candidate)) continue;
+    if(!connection) return candidate;
+    const claim=await connection.database.query('INSERT INTO private_room_codes(code) VALUES($1) ON CONFLICT DO NOTHING RETURNING code',[candidate]);
+    if(claim.rows.length) return candidate;
+  }
+  throw new Error('Could not reserve a room code.');
+}
 async function schedule(room: Room) {
   if (room.timer) clearTimeout(room.timer);
   const state = room.state;
@@ -202,7 +212,7 @@ wss.on('connection', (ws,req) => {
     if (message.type === 'create' || message.type === 'find') {
       if (roomOf(guest.id)) { error(ws,'Already in a room'); return; }
       let room = message.type === 'find' ? [...rooms.values()].find(r => !r.private && !r.state && r.capacity === message.capacity && r.members.length < r.capacity) : undefined;
-      if (!room) { room = { code: code(), capacity: message.capacity, private: message.type === 'create', host: guest.id, members: [], chat: [], actions: new Set() }; rooms.set(room.code, room); }
+      if (!room) { room = { code: message.type === 'create' ? await privateCode() : publicCode(), capacity: message.capacity, private: message.type === 'create', host: guest.id, members: [], chat: [], actions: new Set() }; rooms.set(room.code, room); }
       room.members.push({ id: guest.id, name: guest.name, ready: true });
       if (!room.private && room.members.length === room.capacity) await start(room); else await broadcast(room);
       return;

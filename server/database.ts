@@ -53,7 +53,7 @@ export async function migrate(db: Database) {
   await db.transaction(async sql => {
     await sql.query('CREATE TABLE IF NOT EXISTS migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
     await sql.query('LOCK TABLE migrations IN EXCLUSIVE MODE');
-    const migrations=['001_platform.sql','002_email_otp.sql','003_signup_challenges.sql','004_public_player_ids.sql'];
+    const migrations=['001_platform.sql','002_email_otp.sql','003_signup_challenges.sql','004_public_player_ids.sql','005_private_room_codes.sql'];
     for (const [index,filename] of migrations.entries()) {
       const version=index+1;
       const applied = await sql.query('SELECT version FROM migrations WHERE version=$1',[version]);

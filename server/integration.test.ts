@@ -54,7 +54,7 @@ describe('authoritative room server',()=>{
     const created=waitMessage(a.ws,d=>d.type==='room'&&d.members.length===1);
     send(a.ws,{type:'create',capacity:2});
     const first=await created;
-    expect(first.code).toMatch(/^[A-F0-9]{10}$/);
+    expect(first.code).toMatch(/^\d{6}$/);
     const joined=waitMessage(b.ws,d=>d.type==='room'&&d.members.length===2);
     send(b.ws,{type:'join',code:first.code});
     await joined;

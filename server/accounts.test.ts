@@ -91,7 +91,7 @@ describe('persistent account security',()=>{
     await accounts.rate('test',2,60);await accounts.rate('test',2,60);
     await expect(accounts.rate('test',2,60)).rejects.toThrow('Too many');
     await migrate(db);
-    expect((await db.query('SELECT * FROM migrations')).rows).toHaveLength(4);
+    expect((await db.query('SELECT * FROM migrations')).rows).toHaveLength(5);
   });
   it('requires a verified email before creating an account and checks usernames twice',async()=>{
     const headers={'Content-Type':'application/json',Origin:'http://localhost:3000','X-Broplay-Request':'1'};
@@ -199,7 +199,11 @@ describe('persistent account security',()=>{
     const dan=await createAccount('dan@example.com','dan_player','a long test password','Dan');
     const c=(await accounts.session(claire.session))!,d=(await accounts.session(dan.session))!;
     const post=(path:string,session:string,data:unknown)=>fetch(base+path,{method:'POST',headers:{Cookie:`broplay_session=${session}`,Origin:'http://localhost:3000','X-Broplay-Request':'1','Content-Type':'application/json'},body:JSON.stringify(data)});
-    expect((await post('friends/request',claire.session,{username:d.username})).status).toBe(200);
+    const byId=await fetch(base+`players/search?q=${d.public_id}`,{headers:{Cookie:`broplay_session=${claire.session}`}});
+    expect((await byId.json()).players[0].username).toBe(d.username);
+    const byName=await fetch(base+'players/search?q=dan_',{headers:{Cookie:`broplay_session=${claire.session}`}});
+    expect((await byName.json()).players[0].public_id).toBe(d.public_id);
+    expect((await post('friends/request',claire.session,{player:String(d.public_id)})).status).toBe(200);
     expect((await post('friends/respond',dan.session,{id:c.id,accept:true})).status).toBe(200);
     expect((await db.query('SELECT accepted FROM friendships WHERE sender=$1',[c.id])).rows[0].accepted).toBe(true);
     expect((await post('block',claire.session,{id:d.id,blocked:true})).status).toBe(200);
