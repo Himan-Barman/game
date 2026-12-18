@@ -6,3 +6,7 @@ smartcampuss.online {
 		reverse_proxy web:3000
 	}
 }
+
+www.smartcampuss.online {
+	redir https://smartcampuss.online{uri} permanent
+}
