@@ -62,7 +62,8 @@ def register(page,number):
     expect(page.locator('.profile-detail-grid')).to_contain_text(email)
     expect(page.locator('.profile-detail-grid')).to_contain_text('Always up for a good game.')
     expect(page.locator('.profile-detail-grid')).to_contain_text(re.compile(r'\d{8}'))
-    expect(page.locator('.account-top__brand')).to_contain_text('@qa_'+suffix+'_'+str(number))
+    expect(page.locator('.account-top__section')).to_contain_text('@qa_'+suffix+'_'+str(number))
+    expect(page.get_by_role('link',name='Open profile')).to_be_visible()
     cookies=page.context.cookies()
     assert next(cookie for cookie in cookies if cookie['name']=='broplay_session')['httpOnly']
     assert not any(cookie['name']=='broplay_signup' for cookie in cookies)
@@ -250,7 +251,7 @@ with sync_playwright() as p:
             expect(a.locator('.ludo-board .game-token[data-step="3"]')).to_have_count(1)
             assert a.evaluate('window.pawnSteps') == [1, 2, 3]
     a.goto(BASE+'/settings')
-    expect(a.locator('.account-top__brand')).to_contain_text('@qa_'+suffix+'_1')
+    expect(a.locator('.account-top__section')).to_contain_text('@qa_'+suffix+'_1')
     assert not errors,errors
     browser.close()
     print(json.dumps({'passed':True,'checks':['verified registration and welcome email','profile details and avatar','player ID friend search','live friend presence','direct chat between accounts','six-digit private room joined from Home','HttpOnly sessions','independent clients','public, private and multi-recipient room chat','authoritative dice in the player card','highlighted pieces and square-by-square movement','independent microphone and speaker opt-in','per-player mute','reconnect','match-wide exit','password change','desktop and mobile overflow'],'consoleErrors':errors}))
