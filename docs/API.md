@@ -15,4 +15,6 @@ All account endpoints live under `/api/`. POST requests require JSON, the exact 
 | `admin`, `admin/moderate` | GET / POST | Role-protected monitoring and moderation |
 | `voice-config` | GET | STUN and optional time-limited TURN credentials |
 
-WebSocket commands: `hello`, `create {capacity}`, `find {capacity}`, `join {code}`, `ready {value}`, `start`, `addBot`, `leave`, `chat {text}`, `roll {actionId,version}`, `move {actionId,version,token}`, `voiceJoin`, `voiceLeave`, `voiceSignal {to,signal}`. The server generates dice, checks legal moves and turn ownership, and returns room state plus `ack {actionId,version}` for committed actions. Registered identity comes from the session cookie, not a client ID. Voice SDP/ICE is relayed only between opted-in members of one room.
+WebSocket commands include `hello`, `create {capacity}`, `find {capacity}`, `join {code,resume?}`, `ready {value}`, `start`, `addBot`, `leave`, `chat {text,recipients?}`, `roll {actionId,version}`, `move {actionId,version,token}`, `voiceJoin {recipients}`, `voiceLeave`, and `voiceSignal {to,signal}`. The server generates dice, checks legal moves and turn ownership, and returns room state plus `ack {actionId,version}` for committed actions. Registered identity comes from the session cookie.
+
+Voice signalling is relayed between room members who have each selected the other. Leaving a started match closes the room for all members and sends `left {matchEnded:true}`. A reconnect with `resume:true` receives the same event if its room has closed.

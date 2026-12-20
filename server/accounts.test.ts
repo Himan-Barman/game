@@ -194,6 +194,22 @@ describe('persistent account security',()=>{
     expect((await new GameStore(db).load()).rooms).toHaveLength(0);
     expect((await db.query('SELECT * FROM matches WHERE id=$1',[room.matchId])).rows).toHaveLength(1);
   });
+  it('deletes a closed room and records the cancellation without placements', async () => {
+    const game = createGame([{ id: 'leaver', name: 'First' }, { id: 'other', name: 'Second' }]);
+    const room = {
+      code: '987654', capacity: 2, private: true, host: 'leaver',
+      members: game.players.map(({ id, name }) => ({ id, name, ready: true })),
+      state: game, matchId: randomUUID(), chat: [], actions: [],
+    };
+    const store = new GameStore(db);
+    await store.save([], [room]);
+    room.state = { ...game, phase: 'finished', cancelled: true, version: 1 };
+    await store.save([], [], room);
+    expect((await store.load()).rooms).toHaveLength(0);
+    expect((await db.query('SELECT finished_at FROM matches WHERE id=$1', [room.matchId])).rows[0].finished_at).toBeTruthy();
+    expect((await db.query('SELECT * FROM match_results WHERE match_id=$1', [room.matchId])).rows).toHaveLength(0);
+    expect((await db.query('SELECT state FROM game_states WHERE match_id=$1', [room.matchId])).rows[0].state.cancelled).toBe(true);
+  });
   it('stores direct messages and streams live updates',async()=>{
     const first=await createAccount('direct-a@example.com','direct_a','a long test password','Ari');
     const second=await createAccount('direct-b@example.com','direct_b','a long test password','Bea');

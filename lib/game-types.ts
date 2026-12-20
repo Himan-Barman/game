@@ -1,6 +1,8 @@
 import type { LudoState } from './ludo';
 
 export type Mode = 'local' | 'computer' | 'online' | 'private';
+export const PLAYER_ACTION_MS = 60_000;
+export const BOT_ACTION_MS = 2250;
 export type Guest = { id: string; secret: string; name: string };
 export type Room = {
   code: string;

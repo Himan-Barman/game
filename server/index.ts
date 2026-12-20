@@ -4,7 +4,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeF
 import { dirname } from 'node:path';
 import { WebSocketServer, WebSocket } from 'ws';
 import { z } from 'zod';
-import { chooseBotMove, createGame, legalMoves, move, resign, restoreLudoState, roll, type LudoState } from '../lib/ludo';
+import { chooseBotMove, createGame, legalMoves, move, restoreLudoState, roll, type LudoState } from '../lib/ludo';
+import { BOT_ACTION_MS, PLAYER_ACTION_MS } from '../lib/game-types';
 
 import { openDatabase, migrate } from './database';
 import { Accounts, resendMailer, type Mailer } from './accounts';
@@ -26,10 +27,16 @@ type Room = { code: string; capacity: number; private: boolean; host: string; me
 const rooms = new Map<string, Room>();
 const guests = new Map<string, Guest>();
 const sockets = new Map<string, WebSocket>();
-const voiceMembers=new Set<string>();
+const voiceAudience = new Map<string, Set<string>>();
+function voiceAllowed(from: string, to: string) {
+  return voiceAudience.get(from)?.has(to) && voiceAudience.get(to)?.has(from);
+}
 function voicePeers(room: Room) {
-  const ids=room.members.filter(member=>voiceMembers.has(member.id)).map(member=>member.id);
-  for(const id of ids) {const socket=sockets.get(id);if(socket)send(socket,{type:'voicePeers',ids});}
+  const humans = room.members.filter(member => !member.bot);
+  for (const { id } of humans) {
+    const socket = sockets.get(id);
+    if (socket) send(socket, { type: 'voicePeers', ids: humans.filter(peer => voiceAllowed(id, peer.id)).map(peer => peer.id) });
+  }
 }
 const socketGuests = new WeakMap<WebSocket, Guest>();
 const port = Number(process.env.GAME_SERVER_PORT ?? 2567);
@@ -57,9 +64,10 @@ if (dataFile && existsSync(dataFile)) {
   for (const guest of saved.guests) guests.set(guest.id,guest);
   for (const entry of saved.rooms) rooms.set(entry.code,{...entry,actions:new Set(entry.actions)});
 }
-async function persist() {
+async function persist(closedRoom?: Room) {
   if (store) {
-    await store.save([...guests.values()],[...rooms.values()].map(({timer,actions,...room})=>({...room,actions:[...actions]})));
+    const snapshot = ({timer,actions,...room}: Room) => ({...room,actions:[...actions]});
+    await store.save([...guests.values()], [...rooms.values()].map(snapshot), closedRoom && snapshot(closedRoom));
     return;
   }
   if (!dataFile) return;
@@ -74,7 +82,7 @@ const input = z.discriminatedUnion('type', [
   z.object({ type: z.literal('hello'), id: z.string().optional(), secret: z.string().optional(), name: z.string().max(24).optional() }),
   z.object({ type: z.literal('create'), capacity: z.number().int().min(2).max(6) }),
   z.object({ type: z.literal('find'), capacity: z.number().int().min(2).max(6) }),
-  z.object({ type: z.literal('join'), code: z.string().regex(/^(?:\d{6}|[A-Fa-f0-9]{10})$/) }),
+  z.object({ type: z.literal('join'), code: z.string().regex(/^(?:\d{6}|[A-Fa-f0-9]{10})$/), resume: z.boolean().optional() }),
   z.object({ type: z.literal('ready'), value: z.boolean() }),
   z.object({ type: z.literal('addBot') }),
   z.object({ type: z.literal('start') }),
@@ -83,7 +91,7 @@ const input = z.discriminatedUnion('type', [
   z.object({ type: z.literal('chat'), text: z.string().trim().min(1).max(160), recipients: z.array(z.string().max(100)).max(5).optional() }),
   z.object({ type: z.literal('rename'), name: z.string().trim().min(1).max(24) }),
   z.object({ type: z.literal('leave') }),
-  z.object({ type: z.literal('voiceJoin') }),
+  z.object({ type: z.literal('voiceJoin'), recipients: z.array(z.string().max(100)).max(5) }),
   z.object({ type: z.literal('voiceLeave') }),
   z.object({ type: z.literal('voiceSignal'),to:z.string().max(100),signal:z.object({
     description:z.object({type:z.enum(['offer','answer']),sdp:z.string().max(12000)}).optional(),
@@ -127,7 +135,8 @@ async function schedule(room: Room) {
   if (!state || state.phase === 'finished') { room.deadline = undefined; await broadcast(room); return; }
   const current = state.players[state.turn];
   const isBot = Boolean(current.bot);
-  room.deadline = Date.now() + (isBot ? 2250 : 25_000);
+  const actionTime = isBot ? BOT_ACTION_MS : PLAYER_ACTION_MS;
+  room.deadline = Date.now() + actionTime;
   await broadcast(room);
   room.timer = setTimeout(() => enqueue(async () => {
     if (!room.state || room.state.version !== state.version) return;
@@ -136,7 +145,7 @@ async function schedule(room: Room) {
       else if (room.state.phase === 'move') room.state = move(room.state, isBot ? chooseBotMove(room.state, current.bot!) : legalMoves(room.state)[0]);
     } catch (e) { console.error('Turn timer failed', e);return; }
     await schedule(room);
-  }), isBot ? 2250 : 25_000);
+  }), Math.max(0, room.deadline - Date.now()));
 }
 async function start(room: Room) {
   room.matchId = newMatchId();
@@ -182,15 +191,23 @@ wss.on('connection', (ws,req) => {
         await persist();
       }
       const prior = sockets.get(guest.id);
-      if (prior && prior !== ws) prior.close(4001, 'Session moved');
+      if (prior && prior !== ws) {
+        voiceAudience.delete(guest.id);
+        prior.close(4001, 'Session moved');
+      }
       socketGuests.set(ws, guest); sockets.set(guest.id, ws);
       if(guest.accountId)emitPresence(guest.id,true);
       send(ws, { type: 'welcome', ...guest, emailEnabled: emailEnabled && !guest.accountId });
-      const existing = roomOf(guest.id); if (existing) await broadcast(existing);
+      const existing = roomOf(guest.id);
+      if (existing) {
+        if (existing.state) voicePeers(existing);
+        await broadcast(existing);
+      }
       return;
     }
     const guest = socketGuests.get(ws);
     if (!guest) { error(ws,'Connect first'); return; }
+    if (sockets.get(guest.id) !== ws) return;
     if(guest.accountId && !(await accounts?.session(sessionCookie(req)))) { ws.close(4003,'Session expired'); return; }
     if (message.type === 'emailRequest' || message.type === 'emailConfirm') {
       if (!emailEnabled) { error(ws, 'Email verification is unavailable.'); return; }
@@ -221,7 +238,11 @@ wss.on('connection', (ws,req) => {
     }
     if (message.type === 'join') {
       const room = rooms.get(message.code.toUpperCase());
-      if (!room) { error(ws,'Room not found'); return; }
+      if (!room) {
+        if (message.resume) send(ws, { type: 'left', matchEnded: true });
+        else error(ws,'Room not found');
+        return;
+      }
       if (!room.members.some(m => m.id === guest.id)) {
         if (room.state || room.members.length >= room.capacity || roomOf(guest.id)) { error(ws,'Room is full or already started'); return; }
         room.members.push({ id: guest.id, name: guest.name, ready: false });
@@ -237,29 +258,47 @@ wss.on('connection', (ws,req) => {
       else await persist();
       return;
     }
-    if (!room) { error(ws,'Join a room first'); return; }
+    if (!room) {
+      if (!message.type.startsWith('voice')) error(ws,'Join a room first');
+      return;
+    }
     const member = room.members.find(m => m.id === guest.id)!;
-    if(message.type==='voiceJoin') {voiceMembers.add(guest.id);voicePeers(room);return;}
-    if(message.type==='voiceLeave') {voiceMembers.delete(guest.id);voicePeers(room);return;}
+    if (message.type === 'voiceJoin') {
+      if (!room.state) return;
+      const eligible = new Set(room.members.filter(player => !player.bot && player.id !== guest.id).map(player => player.id));
+      voiceAudience.set(guest.id, new Set(message.recipients.filter(id => eligible.has(id))));
+      voicePeers(room);
+      return;
+    }
+    if (message.type === 'voiceLeave') { voiceAudience.delete(guest.id); voicePeers(room); return; }
     if(message.type==='voiceSignal') {
-      if(!voiceMembers.has(guest.id) || !voiceMembers.has(message.to) || !room.members.some(member=>member.id===message.to)) {error(ws,'Voice peer is unavailable');return;}
+      if(!voiceAllowed(guest.id, message.to) || !room.members.some(member=>member.id===message.to)) return;
       const target=sockets.get(message.to);if(target)send(target,{type:'voiceSignal',from:guest.id,signal:message.signal});return;
     }
     if (message.type === 'leave') {
-      voiceMembers.delete(guest.id);voicePeers(room);
-      if (room.state && room.state.phase !== 'finished' && !room.state.rankings.includes(guest.id)) room.state = resign(room.state,guest.id);
+      if (room.state) {
+        clearTimeout(room.timer);
+        room.deadline = undefined;
+        if (room.state.phase !== 'finished') {
+          room.state = { ...room.state, phase: 'finished', dice: null, cancelled: true,
+            version: room.state.version + 1, event: `${member.name} left the match.` };
+        }
+        rooms.delete(room.code);
+        await persist(room);
+        for (const player of room.members) {
+          voiceAudience.delete(player.id);
+          const socket = sockets.get(player.id);
+          if (socket) send(socket, { type: 'left', matchEnded: true });
+        }
+        return;
+      }
+      voiceAudience.delete(guest.id);
       room.members = room.members.filter(m=>m.id!==guest.id);
       if (room.host===guest.id) room.host=room.members.find(m=>!m.bot)?.id ?? '';
       send(ws,{type:'left'});
       if (!room.members.some(m=>!m.bot)) {
-        if(room.timer) clearTimeout(room.timer);
-        if(room.state) {
-          for(const player of room.state.players) if(!player.resigned && room.state.phase!=='finished') room.state=resign(room.state,player.id);
-          await persist();
-        }
         rooms.delete(room.code); await persist();
       }
-      else if(room.state) await schedule(room);
       else await broadcast(room);
       return;
     }
@@ -299,7 +338,7 @@ wss.on('connection', (ws,req) => {
   });
   ws.on('close', () => enqueue(async () => {
     const guest = socketGuests.get(ws);
-    if (guest && sockets.get(guest.id) === ws) { sockets.delete(guest.id);if(guest.accountId)emitPresence(guest.id,false);voiceMembers.delete(guest.id); const room = roomOf(guest.id); if (room) {voicePeers(room);await broadcast(room);} }
+    if (guest && sockets.get(guest.id) === ws) { sockets.delete(guest.id);if(guest.accountId)emitPresence(guest.id,false);voiceAudience.delete(guest.id); const room = roomOf(guest.id); if (room) {voicePeers(room);await broadcast(room);} }
   }));
 });
 async function boot() {

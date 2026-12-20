@@ -1,20 +1,59 @@
 'use client';
 
-import { Headphones, Mic, MicOff } from 'lucide-react';
-import { AudiencePicker } from './AudiencePicker';
+import { useEffect, useRef } from 'react';
+import { Volume2, VolumeX } from 'lucide-react';
 import type { RoomVoice } from './useRoomVoice';
 import type { Room } from '@/lib/game-types';
 
-export function VoicePanel({voice,room,playerId}:{voice:RoomVoice;room:Room;playerId?:string}) {
-  return <div className="voice-panel">
-    <div className="voice-panel__intro"><Headphones size={18}/><div><strong>Voice room</strong><span>{voice.joined?`${voice.connected.length+1} connected`:'Join to hear and speak with players'}</span></div></div>
-    {!voice.joined?<button className="ui-button ui-button--secondary" disabled={voice.busy} onClick={voice.join}>{voice.busy?'Connecting...':'Join voice'}</button>:<>
-      <div className="voice-actions"><button onClick={voice.toggleMute}>{voice.muted?<MicOff size={16}/>:<Mic size={16}/>} {voice.muted?'Unmute':'Mute'}</button><button onClick={voice.leave}>Leave voice</button></div>
-      <AudiencePicker room={room} playerId={playerId} label="Hear from" value={voice.listenAudience} onChange={voice.setListen}/>
-      <AudiencePicker room={room} playerId={playerId} label="Speak to" value={voice.speakAudience} onChange={voice.setSpeak}/>
-      <label className="voice-push"><input type="checkbox" checked={voice.pushToTalk} onChange={voice.togglePush}/>Push to talk</label>
-      {voice.pushToTalk && <button className="voice-talk" onPointerDown={event=>{event.currentTarget.setPointerCapture(event.pointerId);voice.talk(true);}} onPointerUp={()=>voice.talk(false)} onPointerCancel={()=>voice.talk(false)} onKeyDown={event=>{if(event.key===' ' || event.key==='Enter'){event.preventDefault();voice.talk(true);}}} onKeyUp={()=>voice.talk(false)} onBlur={()=>voice.talk(false)}>Hold to speak</button>}
-      <div className="voice-panel__people">{room.members.filter(member=>member.id===playerId || voice.connected.includes(member.id)).map(member=><label className="voice-person" key={member.id}><span><i className={voice.speaking.includes(member.id)?'is-speaking':''}/>{member.name}</span>{member.id!==playerId && <input aria-label={`${member.name} volume`} type="range" min="0" max="1" step="0.05" defaultValue="1" onChange={event=>voice.volume(member.id,Number(event.target.value))}/>}</label>)}</div>
-    </>}{voice.error && <p role="alert">{voice.error}</p>}
+export function VoicePanel({ voice, room, playerId, open, onOpenChange }: {
+  voice: RoomVoice;
+  room: Room;
+  playerId?: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const anchor = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const players = room.members.filter(member => member.id !== playerId && !member.bot);
+
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!anchor.current?.contains(event.target as Node)) onOpenChange(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      onOpenChange(false);
+      trigger.current?.focus();
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [open, onOpenChange]);
+
+  return <div ref={anchor} className="arena-voice">
+    <button ref={trigger} type="button" onClick={() => onOpenChange(!open)} aria-label="Open voice controls"
+      aria-expanded={open} aria-controls="arena-voice-players">
+      {voice.selected.length ? <Volume2 size={19}/> : <VolumeX size={19}/>}
+    </button>
+    {open && <section className="arena-voice__panel" id="arena-voice-players" aria-label="Voice players">
+      <h2>Voice</h2>
+      {players.length ? players.map(player => {
+        const enabled = voice.selected.includes(player.id);
+        const status = !player.connected ? 'Offline' : !enabled ? 'Muted' : voice.connected.includes(player.id) ? 'Connected' : 'Waiting for player';
+        return <div className="arena-voice__player" key={player.id}>
+          <div><strong>{player.name}</strong><small>{status}</small></div>
+          <button type="button" onClick={() => void voice.toggle(player.id)} disabled={voice.busy || (!player.connected && !enabled)}
+            aria-label={(enabled ? 'Mute ' : 'Unmute ') + player.name} data-enabled={enabled}>
+            {enabled ? <Volume2 size={18}/> : <VolumeX size={18}/>}
+          </button>
+        </div>;
+      }) : <p>No other players in voice range.</p>}
+      {voice.busy && <p role="status">Connecting microphone…</p>}
+      {voice.error && <p className="arena-voice__error" role="alert">{voice.error}</p>}
+    </section>}
   </div>;
 }

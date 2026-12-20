@@ -11,6 +11,7 @@ export type LudoState = {
   dice: number | null;
   lastRoll?: { value: number; sequence: number; playerId?: string } | null;
   classicPath?: 'clockwise';
+  cancelled?: true;
   sixes: number;
   rankings: string[];
   version: number;

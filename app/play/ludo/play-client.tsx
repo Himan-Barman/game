@@ -10,8 +10,8 @@ import { GameSetup } from '@/components/game/GameSetup';
 import { ArenaView } from '@/components/game/ArenaView';
 import { RoomLobby } from '@/components/game/RoomLobby';
 import { Brand } from '@/components/ui';
-import { chooseBotMove, createGame, move, roll, type Difficulty, type LudoState } from '@/lib/ludo';
-import { MODE_LABEL, type Guest, type Mode, type Room } from '@/lib/game-types';
+import { chooseBotMove, createGame, legalMoves, move, roll, type Difficulty, type LudoState } from '@/lib/ludo';
+import { BOT_ACTION_MS, MODE_LABEL, PLAYER_ACTION_MS, type Guest, type Mode, type Room } from '@/lib/game-types';
 
 export default function PlayClient() {
   const search = useSearchParams();
@@ -33,9 +33,11 @@ export default function PlayClient() {
   const [chatInput, setChatInput] = useState('');
   const [panel, setPanel] = useState<'chat'|'voice'|'details'|null>(null);
   const [tick, setTick] = useState(Date.now());
+  const [localDeadline, setLocalDeadline] = useState<number | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const inviteJoined = useRef(false);
   const rejoinCode = useRef<string | null>(null);
+  const resumeMatch = useRef(false);
 
   const send = useCallback((message: object) => {
     if (socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(JSON.stringify(message));
@@ -68,7 +70,8 @@ export default function PlayClient() {
       socket.onmessage = event => {
         let message: Record<string, any>;
         try { message = JSON.parse(event.data); } catch { return; }
-        if(message.type==='voicePeers' || message.type==='voiceSignal') void voiceRef.current.receive(message);
+        if(message.type==='voicePeers') void voiceRef.current.receive({ type: 'voicePeers', ids: message.ids });
+        if(message.type==='voiceSignal') void voiceRef.current.receive({ type: 'voiceSignal', from: message.from, signal: message.signal });
         if (message.type === 'welcome') {
           const identity: Guest = { id: message.id, secret: message.secret, name: message.name };
           setEmailEnabled(message.emailEnabled === true);
@@ -82,13 +85,26 @@ export default function PlayClient() {
             inviteJoined.current = true;
             socket.send(JSON.stringify({ type: 'join', code: invite.toUpperCase() }));
           } else if (rejoinCode.current) {
-            socket.send(JSON.stringify({ type: 'join', code: rejoinCode.current }));
+            socket.send(JSON.stringify({ type: 'join', code: rejoinCode.current, resume: resumeMatch.current }));
           }
         }
         if (message.type === 'emailSent') { setEmailSent(true); setError(''); }
         if (message.type === 'emailVerified') { setVerifiedEmail(message.email); setError(''); }
-        if (message.type === 'room') { setRoom(message as Room); rejoinCode.current = message.code; setError(''); }
-        if (message.type === 'left') { setRoom(null); rejoinCode.current = null; setError(''); setPanel(null); }
+        if (message.type === 'room') {
+          setRoom(message as Room);
+          rejoinCode.current = message.code;
+          resumeMatch.current = Boolean(message.state);
+          setError('');
+        }
+        if (message.type === 'left') {
+          rejoinCode.current = null;
+          resumeMatch.current = false;
+          voiceRef.current.stop();
+          if (message.matchEnded) { window.location.replace('/home'); return; }
+          setRoom(null);
+          setError('');
+          setPanel(null);
+        }
         if (message.type === 'error') setError(message.message);
       };
       socket.onclose = event => {
@@ -111,13 +127,19 @@ export default function PlayClient() {
   }, [name, guest, connected, room?.state, mode, send]);
 
   useEffect(() => {
-    if (!game || game.phase === 'finished' || !game.players[game.turn].bot) return;
+    if (!game || game.phase === 'finished') {
+      setLocalDeadline(null);
+      return;
+    }
+    const bot = game.players[game.turn].bot;
+    const actionTime = bot ? BOT_ACTION_MS : PLAYER_ACTION_MS;
+    setLocalDeadline(Date.now() + actionTime);
     const timer = setTimeout(() => setGame(previous => {
-      if (!previous || previous.phase === 'finished' || !previous.players[previous.turn].bot) return previous;
+      if (previous !== game) return previous;
       return previous.phase === 'roll'
         ? roll(previous, 1 + Math.floor(Math.random() * 6))
-        : move(previous, chooseBotMove(previous, previous.players[previous.turn].bot!));
-    }), 2250);
+        : move(previous, bot ? chooseBotMove(previous, bot) : legalMoves(previous)[0]);
+    }), actionTime);
     return () => clearTimeout(timer);
   }, [game]);
 
@@ -146,6 +168,14 @@ export default function PlayClient() {
   };
   const sendChat = (text: string, recipients?:string[]) => { if (text.trim()) { send({ type: 'chat', text: text.trim().slice(0, 160), ...(recipients?{recipients}:{}) }); setChatInput(''); } };
   const newGame = () => setGame(null);
+  const leaveMatch = () => {
+    if (!online) { window.location.replace('/home'); return; }
+    if (socketRef.current?.readyState !== WebSocket.OPEN) {
+      setError('Reconnecting. Try leaving again when you’re connected.');
+      return;
+    }
+    send({ type: 'leave' });
+  };
 
   return <div className="play-shell">
     {!state && <header className="play-header"><div className="play-header__inner container"><Link href="/" className="play-header__back" aria-label="Back to home"><ArrowLeft size={19} /></Link><Brand compact /><div className="play-header__game"><span>Classic Ludo</span><small>{MODE_LABEL[mode]}</small></div><span className={`connection-pill ${connected ? 'is-online' : ''}`}>{online ? connected ? <><Wifi size={15} /> Connected</> : <><WifiOff size={15} /> Reconnecting</> : <><WifiOff size={15} /> Offline ready</>}</span>{online && connected && emailEnabled && <button className="email-trigger" onClick={() => { setEmailOpen(true); setEmailSent(false); setError(''); }}>{verifiedEmail ? 'Verified email' : 'Verify email'}</button>}</div></header>}
@@ -155,6 +185,6 @@ export default function PlayClient() {
       onClose={() => setEmailOpen(false)} />}
     {!state && !room && <GameSetup mode={mode} count={count} difficulty={difficulty} name={name} roomCode={roomCode} connected={connected} guestReady={Boolean(guest)} error={error} onMode={next => { setMode(next); setError(''); }} onCount={setCount} onDifficulty={setDifficulty} onName={setName} onRoomCode={setRoomCode} onStartLocal={startLocal} onOnlineAction={() => send({ type: mode === 'online' ? 'find' : 'create', capacity: count })} onJoin={() => send({ type: 'join', code: roomCode })} />}
     {!state && room && <RoomLobby room={room} guestId={guest?.id} error={error} onReady={ready => send({ type: 'ready', value: ready })} onAddBot={() => send({ type: 'addBot' })} onStart={() => send({ type: 'start' })} onLeave={() => send({ type: 'leave' })} />}
-    {state && <ArenaView voice={voice} state={state} room={room} mode={mode} playerId={playerId} tick={tick} error={error} chatInput={chatInput} panel={panel} onRoll={doRoll} onMove={doMove} onNew={newGame} onLeave={() => send({ type: 'leave' })} onChatInput={setChatInput} onChatSend={sendChat} onPanelChange={setPanel} />}
+    {state && <ArenaView voice={voice} state={state} room={room} mode={mode} playerId={playerId} tick={tick} deadline={online ? room?.deadline ?? null : localDeadline} error={error} chatInput={chatInput} panel={panel} onRoll={doRoll} onMove={doMove} onNew={newGame} onLeave={leaveMatch} onChatInput={setChatInput} onChatSend={sendChat} onPanelChange={setPanel} />}
   </div>;
 }

@@ -1,15 +1,17 @@
 'use client';
 
-import { ArrowLeft, Clock3, DoorOpen, MessageCircle, RotateCcw, Trophy, Users, Mic } from 'lucide-react';
+import { useRef } from 'react';
+import { Clock3, DoorOpen, MessageCircle, RotateCcw, Trophy, Users } from 'lucide-react';
 import { LudoBoard } from '@/components/LudoBoard';
 import { Die3D } from '@/components/Die3D';
-import { PlayerAvatar } from '@/components/ui';
+import { Button, PlayerAvatar } from '@/components/ui';
 import { useDiceRollAnimation, type DiceRollVisual } from './useDiceRollAnimation';
 import { useTokenAnimation } from './useTokenAnimation';
 import { MatchRoomPanel } from './MatchRoomPanel';
+import { VoicePanel } from './VoicePanel';
 import type { RoomVoice } from './useRoomVoice';
 import { COLORS, finishStep, type LudoState, type Player } from '@/lib/ludo';
-import type { Mode, Room } from '@/lib/game-types';
+import { PLAYER_ACTION_MS, type Mode, type Room } from '@/lib/game-types';
 
 type Panel='chat'|'voice'|'details'|null;
 
@@ -30,10 +32,14 @@ function PlayerSeat({player,state,active,canRoll,isYou,diceRoll,showDice,onRoll}
   </div>;
 }
 
-export function ArenaView({voice,state,room,mode,playerId,tick,error,chatInput,panel,onRoll,onMove,onNew,onLeave,onChatInput,onChatSend,onPanelChange}:{voice:RoomVoice;state:LudoState;room:Room|null;mode:Mode;playerId?:string;tick:number;error:string;chatInput:string;panel:Panel;onRoll:()=>void;onMove:(token:number)=>void;onNew:()=>void;onLeave:()=>void;onChatInput:(text:string)=>void;onChatSend:(text:string,recipients?:string[])=>void;onPanelChange:(panel:Panel)=>void}) {
+export function ArenaView({voice,state,room,mode,playerId,deadline,tick,error,chatInput,panel,onRoll,onMove,onNew,onLeave,onChatInput,onChatSend,onPanelChange}:{voice:RoomVoice;state:LudoState;room:Room|null;mode:Mode;playerId?:string;deadline:number|null;tick:number;error:string;chatInput:string;panel:Panel;onRoll:()=>void;onMove:(token:number)=>void;onNew:()=>void;onLeave:()=>void;onChatInput:(text:string)=>void;onChatSend:(text:string,recipients?:string[])=>void;onPanelChange:(panel:Panel)=>void}) {
+  const leaveDialog = useRef<HTMLDialogElement>(null);
   const current=state.players[state.turn];
   const canAct=state.phase!=='finished' && current?.id===playerId;
-  const seconds=room?.deadline && state.phase!=='finished'?Math.max(0,Math.ceil((room.deadline-tick)/1000)):null;
+  const seconds=deadline && !current.bot && state.phase!=='finished'
+    ? Math.max(0, Math.min(PLAYER_ACTION_MS / 1000, Math.ceil((deadline - tick) / 1000)))
+    : null;
+  const clock = seconds === null ? null : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   const {visual:diceRoll,roll:animateRoll,busy:diceBusy}=useDiceRollAnimation(state.lastRoll,current.id,onRoll,error);
   const {positions,moving}=useTokenAnimation(state.tokens);
   const busy = diceBusy || moving;
@@ -41,14 +47,31 @@ export function ArenaView({voice,state,room,mode,playerId,tick,error,chatInput,p
   const upper = state.board === 4 ? [0,3].flatMap(seat => state.players.filter(player => player.seat === seat)) : state.players.slice(0,split);
   const lower = state.board === 4 ? [1,2].flatMap(seat => state.players.filter(player => player.seat === seat)) : state.players.slice(split);
   const local=mode==='local'||mode==='computer';
-  const exit=()=>{if(window.confirm(state.phase==='finished'?'Leave this match?':'Leave this match? This counts as a resignation.')){onLeave();window.location.assign('/home');}};
   const seat=(player:Player)=><PlayerSeat key={player.id} player={player} state={state} active={state.phase!=='finished'&&current.id===player.id} canRoll={!busy&&canAct&&state.phase==='roll'&&current.id===player.id} isYou={player.id===playerId} diceRoll={diceRoll?.playerId===player.id?diceRoll:null} showDice={diceRoll?diceRoll.playerId===player.id:state.phase!=='finished'&&current.id===player.id} onRoll={animateRoll}/>;
   return <main className="play-arena">
-    <header className="arena-toolbar"><button className="arena-toolbar__back" onClick={exit} aria-label="Leave match"><ArrowLeft size={19}/></button><div className="arena-toolbar__title"><strong>CLASSIC LUDO</strong><small>{room?`ROOM ${room.code}`:mode==='computer'?'VS COMPUTER':'PASS & PLAY'}</small></div><span className="arena-toolbar__turn">{seconds!==null&&<Clock3 size={14}/>} {state.phase==='finished'?'Match complete':seconds!==null?`${seconds}s`:`${current.name}'s turn`}</span><div className="arena-toolbar__actions">{room?<><button onClick={()=>onPanelChange('voice')} aria-label="Open voice controls" aria-pressed={panel==='voice'}><Mic size={19}/>{voice.joined&&<i/>}</button><button onClick={()=>onPanelChange('chat')} aria-label="Open match chat" aria-pressed={panel==='chat'}><MessageCircle size={19}/></button></>:<button onClick={()=>onPanelChange('details')} aria-label="Open match details" aria-pressed={panel==='details'}><Users size={19}/></button>}</div></header>
+    <header className="arena-toolbar">
+      <button className="arena-toolbar__back" onClick={() => leaveDialog.current?.showModal()} aria-label="Leave match"><DoorOpen size={19}/></button>
+      <div className="arena-toolbar__title"><strong>CLASSIC LUDO</strong><small>{room?`ROOM ${room.code}`:mode==='computer'?'VS COMPUTER':'PASS & PLAY'}</small></div>
+      <span className="arena-toolbar__turn" aria-label={clock ? `${current.name}'s turn, ${seconds} seconds remaining` : undefined}>
+        {clock && <Clock3 size={14}/>} {state.phase==='finished'?'Match complete':clock??`${current.name}'s turn`}
+      </span>
+      <div className="arena-toolbar__actions">{room ? <>
+        <VoicePanel voice={voice} room={room} playerId={playerId} open={panel==='voice'} onOpenChange={open=>onPanelChange(open ? 'voice' : null)}/>
+        <button type="button" onClick={()=>onPanelChange(panel==='chat'?null:'chat')} aria-label="Open match chat" aria-pressed={panel==='chat'}><MessageCircle size={19}/></button>
+      </> : <button type="button" onClick={()=>onPanelChange('details')} aria-label="Open match details" aria-pressed={panel==='details'}><Users size={19}/></button>}</div>
+    </header>
     <div className="arena-table"><div className="arena-seats arena-seats--top" style={{'--seat-count':upper.length} as React.CSSProperties}>{upper.map(seat)}</div>
       <div className="board-stage"><div className="board-stage__board"><LudoBoard state={state} positions={positions} activePlayerId={busy?undefined:playerId} onToken={onMove}/></div>{state.phase==='finished'&&!moving&&<div className="match-results"><div className="match-results__card"><Trophy size={28}/><h2>Good game.</h2>{state.rankings.map((id,index)=><span key={id}>{index+1}. {state.players.find(player=>player.id===id)?.name}</span>)}</div></div>}</div>
       <div className="arena-seats arena-seats--bottom" style={{'--seat-count':lower.length} as React.CSSProperties}>{lower.map(seat)}</div></div>
-    <footer className="arena-footer"><span className="arena-footer__event" aria-live="polite">{state.phase==='move'&&canAct&&!busy?`${state.event} Select a highlighted piece.`:state.event}</span>{error&&<span className="arena-footer__error" role="alert">{error}</span>}{state.phase==='finished'&&local&&!moving&&<button className="arena-footer__again" onClick={onNew}><RotateCcw size={15}/> Play again</button>}{room&&<button className="arena-footer__leave" onClick={exit}><DoorOpen size={15}/> Leave</button>}</footer>
-    {room?<MatchRoomPanel room={room} voice={voice} playerId={playerId} panel={panel==='details'?null:panel} input={chatInput} error={error} onClose={()=>onPanelChange(null)} onInput={onChatInput} onSend={onChatSend}/>:panel==='details'&&<div className="arena-details"><button onClick={()=>onPanelChange(null)} aria-label="Close details">Close</button><h2>Match details</h2>{state.players.map(player=><div key={player.id}><span style={{background:COLORS[player.seat]}}/>{player.name}<strong>{state.tokens[player.id].filter(step=>step===finishStep(state)).length} / 4 home</strong></div>)}</div>}
+    <footer className="arena-footer"><span className="arena-footer__event" aria-live="polite">{state.phase==='move'&&canAct&&!busy?`${state.event} Select a highlighted piece.`:state.event}</span>{error&&<span className="arena-footer__error" role="alert">{error}</span>}{state.phase==='finished'&&local&&!moving&&<button className="arena-footer__again" onClick={onNew}><RotateCcw size={15}/> Play again</button>}</footer>
+    <dialog ref={leaveDialog} className="arena-leave-dialog" aria-labelledby="arena-leave-title" aria-describedby="arena-leave-description">
+      <h2 id="arena-leave-title">Leave this match?</h2>
+      <p id="arena-leave-description">{room ? 'Everyone in this match will return to Home.' : 'You’ll return to Home.'}</p>
+      <form method="dialog">
+        <Button type="submit" variant="secondary" autoFocus>Keep playing</Button>
+        <Button type="button" onClick={()=>{leaveDialog.current?.close(); onLeave();}}>Leave match</Button>
+      </form>
+    </dialog>
+    {room?<MatchRoomPanel room={room} playerId={playerId} open={panel==='chat'} input={chatInput} error={error} onClose={()=>onPanelChange(null)} onInput={onChatInput} onSend={onChatSend}/>:panel==='details'&&<div className="arena-details"><button onClick={()=>onPanelChange(null)} aria-label="Close details">Close</button><h2>Match details</h2>{state.players.map(player=><div key={player.id}><span style={{background:COLORS[player.seat]}}/>{player.name}<strong>{state.tokens[player.id].filter(step=>step===finishStep(state)).length} / 4 home</strong></div>)}</div>}
   </main>;
 }

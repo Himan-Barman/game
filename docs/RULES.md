@@ -7,7 +7,8 @@ This release uses one frozen ruleset for local, computer and online matches.
 - A six, capture, or home arrival grants another roll. Three consecutive sixes forfeit the turn. A six with no legal move still grants another roll.
 - Start squares and designated star squares are safe. Opposing tokens on safe squares coexist and cannot be captured. Landing on an unsafe square captures opposing tokens there and returns them to base.
 - Same-color tokens may share a square. Blockades and passing restrictions are not part of version 1. On unsafe squares, a landing token captures all opposing tokens present. This variation is explicit because Ludo variants differ.
-- If a roll has no legal move, play passes to the next active player. Online turns expire after 25 seconds; the server automatically rolls or moves the first legal token. A browser disconnection does not pause the deadline.
+- If a roll has no legal move, play passes to the next active player. Players have 60 seconds per roll or move. When time runs out, the game rolls or moves the first legal token. The server controls online deadlines, including when a browser disconnects.
+- Leaving a match ends it for everyone and returns them to Home. An unfinished match ends without placements.
 - Once all four tokens finish, that player is ranked and skipped. The last remaining player receives the final place. There are no ties.
 - Online dice use Node's cryptographic `randomInt`. The browser sends `roll` and `move` intentions with a unique action ID and expected match version. The server rejects stale, duplicate, illegal, and out-of-turn actions.
 

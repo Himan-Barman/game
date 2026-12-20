@@ -48,6 +48,11 @@ describe('authoritative room server',()=>{
     const duplicate=waitMessage(actor.ws,data=>data.type==='ack' && data.actionId===actionId);
     send(actor.ws,{type:'roll',actionId,version:0});
     expect((await duplicate).version).toBe(first.version);
+    if (count === 6) {
+      const exits = players.map(({ ws }) => waitMessage(ws, data => data.type === 'left'));
+      send(players[3].ws, { type: 'leave' });
+      expect((await Promise.all(exits)).every(exit => exit.matchEnded)).toBe(true);
+    }
   });
   it('creates a room, synchronizes two players, and rejects the wrong turn',async()=>{
     const a=await connect('Ada');const b=await connect('Ben');
@@ -63,6 +68,17 @@ describe('authoritative room server',()=>{
     const started=waitMessage(a.ws,d=>d.type==='room'&&d.state?.phase==='roll');
     send(a.ws,{type:'start'});const room=await started;
     expect(room.state.players).toHaveLength(2);
+    expect(room.deadline - Date.now()).toBeGreaterThan(59_000);
+    expect(room.deadline - Date.now()).toBeLessThanOrEqual(60_000);
+    const onlyOneEnabled = waitMessage(a.ws, d => d.type === 'voicePeers');
+    send(a.ws, { type: 'voiceJoin', recipients: [b.guest.id] });
+    expect((await onlyOneEnabled).ids).toEqual([]);
+    const mutual = waitMessage(a.ws, d => d.type === 'voicePeers');
+    send(b.ws, { type: 'voiceJoin', recipients: [a.guest.id] });
+    expect((await mutual).ids).toEqual([b.guest.id]);
+    const muted = waitMessage(b.ws, d => d.type === 'voicePeers' && d.ids.length === 0);
+    send(a.ws, { type: 'voiceLeave' });
+    expect((await muted).ids).toEqual([]);
     const denied=waitMessage(b.ws,d=>d.type==='error');
     send(b.ws,{type:'roll',actionId:crypto.randomUUID(),version:room.state.version});
     expect((await denied).message).toBe('It is not your turn');
@@ -81,8 +97,15 @@ describe('authoritative room server',()=>{
     const restored=waitMessage(reconnected,d=>d.type==='room'&&d.code===first.code);
     send(reconnected,{type:'hello',id:b.guest.id,secret:b.guest.secret});
     expect((await restored).state.version).toBe(rolled.state.version);
-    const departed=waitMessage(a.ws,d=>d.type==='room'&&d.members.length===1);
+    const departed=waitMessage(a.ws,d=>d.type==='left');
+    const confirmed=waitMessage(reconnected,d=>d.type==='left');
     send(reconnected,{type:'leave'});
-    expect((await departed).members[0].id).toBe(a.guest.id);
+    expect(await Promise.all([departed, confirmed])).toEqual([
+      { type: 'left', matchEnded: true },
+      { type: 'left', matchEnded: true },
+    ]);
+    const closed=waitMessage(reconnected,d=>d.type==='left');
+    send(reconnected,{type:'join',code:first.code,resume:true});
+    expect((await closed).matchEnded).toBe(true);
   });
 });
