@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeF
 import { dirname } from 'node:path';
 import { WebSocketServer, WebSocket } from 'ws';
 import { z } from 'zod';
-import { chooseBotMove, createGame, legalMoves, move, resign, roll, type LudoState } from '../lib/ludo';
+import { chooseBotMove, createGame, legalMoves, move, resign, restoreLudoState, roll, type LudoState } from '../lib/ludo';
 
 import { openDatabase, migrate } from './database';
 import { Accounts, resendMailer, type Mailer } from './accounts';
@@ -309,9 +309,13 @@ async function boot() {
     if(saved.rooms.length || saved.guests.length) { rooms.clear();guests.clear(); }
     for(const guest of saved.guests) guests.set(guest.id,guest);
     for(const entry of saved.rooms) rooms.set(entry.code,{...entry,actions:new Set(entry.actions)});
-    for(const room of rooms.values()) if(room.state && !room.matchId) room.matchId=newMatchId();
-    await persist();
   }
+  for (const room of rooms.values()) {
+    if (!room.state) continue;
+    room.state = restoreLudoState(room.state);
+    if (!room.matchId) room.matchId = newMatchId();
+  }
+  if (store) await persist();
   for(const room of rooms.values()) if(room.state && room.state.phase!=='finished') await schedule(room);
   server.listen(port,()=>console.log(`Bro Play game server listening on ${port}`));
 }

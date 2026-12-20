@@ -9,7 +9,8 @@ export type LudoState = {
   turn: number;
   phase: Phase;
   dice: number | null;
-  lastRoll?: { value: number; sequence: number } | null;
+  lastRoll?: { value: number; sequence: number; playerId?: string } | null;
+  classicPath?: 'clockwise';
   sixes: number;
   rankings: string[];
   version: number;
@@ -18,21 +19,28 @@ export type LudoState = {
 
 export const COLORS = ['#0ba76d', '#ed4a55', '#278fd5', '#f5c83c', '#a779e4', '#f49b65'];
 export const SEAT_NAMES = ['Green', 'Red', 'Blue', 'Yellow', 'Violet', 'Amber'];
-export const PATH4: [number, number][] = [
-  [6,0],[6,1],[6,2],[6,3],[6,4],[6,5],
-  [5,6],[4,6],[3,6],[2,6],[1,6],[0,6],[0,7],[0,8],
-  [1,8],[2,8],[3,8],[4,8],[5,8],
-  [6,9],[6,10],[6,11],[6,12],[6,13],[6,14],[7,14],[8,14],
-  [8,13],[8,12],[8,11],[8,10],[8,9],
-  [9,8],[10,8],[11,8],[12,8],[13,8],[14,8],[14,7],[14,6],
-  [13,6],[12,6],[11,6],[10,6],[9,6],
-  [8,5],[8,4],[8,3],[8,2],[8,1],[8,0],[7,0]
+type Cell = [number, number];
+export const CLOCKWISE_SEATS4 = [0, 3, 2, 1] as const;
+const quarter: Cell[] = [
+  [1,6], [2,6], [3,6], [4,6], [5,6],
+  [6,5], [6,4], [6,3], [6,2], [6,1], [6,0], [7,0], [8,0],
 ];
-export const START4 = [0, 13, 26, 39];
-export const SAFE4 = [0, 8, 13, 21, 26, 34, 39, 47];
+function rotateCell([x, y]: Cell, turns: number): Cell {
+  for (let turn = 0; turn < turns; turn++) [x, y] = [14 - y, x];
+  return [x, y];
+}
+export const PATH4 = CLOCKWISE_SEATS4.flatMap((_, turns) => quarter.map(cell => rotateCell(cell, turns)));
+export const START4 = [0, 39, 26, 13];
+export const STARS4 = START4.map(start => start + 8);
+export const SAFE4 = [...START4, ...STARS4];
+export const FIRST_HOME_STEP4 = 51;
+
+export function homeCell4(seat: Seat, step: number): Cell {
+  return rotateCell([step - FIRST_HOME_STEP4 + 1, 7], START4[seat] / quarter.length);
+}
 
 const occupiedSeats: Record<number, Seat[]> = {
-  2: [0, 2], 3: [0, 1, 2], 4: [0, 1, 2, 3], 5: [0, 1, 2, 3, 4], 6: [0, 1, 2, 3, 4, 5]
+  2: [0, 2], 3: [0, 3, 2], 4: [...CLOCKWISE_SEATS4], 5: [0, 1, 2, 3, 4], 6: [0, 1, 2, 3, 4, 5]
 };
 
 export function seatsFor(count: number): Seat[] {
@@ -46,6 +54,7 @@ export function createGame(players: Omit<Player, 'seat'>[]): LudoState {
   if (new Set(assigned.map(p => p.id)).size !== assigned.length) throw new Error('Duplicate players');
   return {
     board: players.length <= 4 ? 4 : 6,
+    ...(players.length <= 4 ? { classicPath: 'clockwise' as const } : {}),
     players: assigned,
     tokens: Object.fromEntries(assigned.map(p => [p.id, [-1, -1, -1, -1]])),
     turn: 0, phase: 'roll', dice: null, lastRoll: null, sixes: 0, rankings: [], version: 0,
@@ -53,10 +62,22 @@ export function createGame(players: Omit<Player, 'seat'>[]): LudoState {
   };
 }
 
+export function restoreLudoState(state: LudoState): LudoState {
+  if (state.board !== 4 || state.classicPath === 'clockwise') return state;
+  const currentId = state.players[state.turn]?.id;
+  const players = [...state.players].sort((a, b) => START4[a.seat] - START4[b.seat]);
+  // The previous route used one extra step on the outside edge before turning home.
+  const tokens = Object.fromEntries(Object.entries(state.tokens).map(([id, steps]) => [
+    id, steps.map(step => step >= FIRST_HOME_STEP4 ? step - 1 : step),
+  ]));
+  return { ...state, classicPath: 'clockwise', players, tokens, turn: players.findIndex(player => player.id === currentId) };
+}
+
 export function trackLength(state: LudoState): number { return state.board === 4 ? 52 : 60; }
-export function finishStep(state: LudoState): number { return state.board === 4 ? 57 : 65; }
+export function finishStep(state: LudoState): number { return state.board === 4 ? 56 : 65; }
 export function globalSquare(state: LudoState, seat: number, step: number): number | null {
-  if (step < 0 || step >= trackLength(state)) return null;
+  const sharedSteps = state.board === 4 ? FIRST_HOME_STEP4 : trackLength(state);
+  if (step < 0 || step >= sharedSteps) return null;
   return ((state.board === 4 ? START4[seat] : seat * 10) + step) % trackLength(state);
 }
 export function isSafe(state: LudoState, square: number): boolean {
@@ -91,7 +112,7 @@ export function roll(state: LudoState, dice: number): LudoState {
   if (!Number.isInteger(dice) || dice < 1 || dice > 6) throw new Error('Invalid dice');
   const player = state.players[state.turn];
   if (player.resigned) throw new Error('Player resigned');
-  const lastRoll = { value: dice, sequence: state.version + 1 };
+  const lastRoll = { value: dice, sequence: state.version + 1, playerId: player.id };
   const sixes = dice === 6 ? state.sixes + 1 : 0;
   if (sixes === 3) return nextTurn({ ...state, lastRoll, sixes, event: `${player.name} rolled three sixes. Turn skipped.` });
   const rolled: LudoState = { ...state, dice, lastRoll, sixes, phase: 'move', version: state.version + 1, event: `${player.name} rolled ${dice}.` };

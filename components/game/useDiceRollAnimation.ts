@@ -1,87 +1,62 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { LudoState } from '@/lib/ludo';
-import { unlockGameAudio } from '@/lib/game-audio';
+import { diceImpact, unlockGameAudio } from '@/lib/game-audio';
 
 export type DiceRollVisual = {
-  key: number;
+  playerId: string;
   result: number | null;
-  stage: 'rolling' | 'landed';
+  rolling: boolean;
 };
 
-export function useDiceRollAnimation(lastRoll: LudoState['lastRoll'], onRoll: () => void, error: string) {
+const TUMBLE_MS = 650;
+const RESULT_HOLD_MS = 420;
+
+export function useDiceRollAnimation(lastRoll: LudoState['lastRoll'], currentId: string, onRoll: () => void, error: string) {
   const [visual, setVisual] = useState<DiceRollVisual | null>(null);
-  const seenRoll = useRef(lastRoll?.sequence ?? null);
-  const sequence = useRef(0);
-  const pending = useRef(false);
-  const settleTimer = useRef<number | null>(null);
-  const hideTimer = useRef<number | null>(null);
-  const fallbackTimer = useRef<number | null>(null);
+  const seenRoll = useRef(lastRoll?.sequence);
+  const previousTurn = useRef(currentId);
+  const pendingPlayer = useRef<string | null>(null);
+  const timer = useRef<number | undefined>(undefined);
 
-  const clearTimers = () => {
-    if (settleTimer.current !== null) window.clearTimeout(settleTimer.current);
-    if (hideTimer.current !== null) window.clearTimeout(hideTimer.current);
-    if (fallbackTimer.current !== null) window.clearTimeout(fallbackTimer.current);
-    settleTimer.current = hideTimer.current = fallbackTimer.current = null;
-  };
-
-  const start = () => {
-    clearTimers();
-    const key = ++sequence.current;
-    setVisual({ key, result: null, stage: 'rolling' });
-    fallbackTimer.current = window.setTimeout(() => {
-      if (sequence.current !== key) return;
-      pending.current = false;
-      clearTimers();
-      setVisual(null);
-    }, 7000);
-  };
-
-  const settle = (value: number) => {
-    const key = sequence.current;
-    if (fallbackTimer.current !== null) window.clearTimeout(fallbackTimer.current);
-    fallbackTimer.current = null;
-    setVisual({ key, result: value, stage: 'rolling' });
-    // Fail open if the dynamic renderer cannot load. Normal completion comes
-    // from the animation itself, so slow downloads never unlock tokens early.
-    settleTimer.current = window.setTimeout(() => {
-      if (sequence.current !== key) return;
-      setVisual(null);
-    }, 10000);
-  };
-
-  const complete = useCallback((key: number) => {
-    if(sequence.current !== key) return;
-    if(settleTimer.current !== null) window.clearTimeout(settleTimer.current);
-    setVisual(previous=>previous?.key===key?{...previous,stage:'landed'}:previous);
-    hideTimer.current=window.setTimeout(()=>{if(sequence.current===key)setVisual(null);},300);
-  },[]);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const previousId = previousTurn.current;
+    previousTurn.current = currentId;
     if (!lastRoll || lastRoll.sequence === seenRoll.current) return;
     seenRoll.current = lastRoll.sequence;
-    if (!pending.current) start();
-    pending.current = false;
-    settle(lastRoll.value);
-  }, [lastRoll?.sequence, lastRoll?.value]);
+    window.clearTimeout(timer.current);
+    const playerId = lastRoll.playerId ?? pendingPlayer.current ?? previousId;
+    pendingPlayer.current = null;
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    setVisual({ playerId, result: lastRoll.value, rolling: !reduceMotion });
+    timer.current = window.setTimeout(() => {
+      diceImpact(.65);
+      setVisual({ playerId, result: lastRoll.value, rolling: false });
+      timer.current = window.setTimeout(() => setVisual(null), RESULT_HOLD_MS);
+    }, reduceMotion ? 0 : TUMBLE_MS);
+  }, [lastRoll, currentId]);
 
   useEffect(() => {
-    if (!error || !pending.current) return;
-    pending.current = false;
-    clearTimers();
+    if (!error || pendingPlayer.current === null) return;
+    pendingPlayer.current = null;
+    window.clearTimeout(timer.current);
     setVisual(null);
   }, [error]);
 
-  useEffect(() => () => clearTimers(), []);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const roll = () => {
-    if (pending.current || visual) return;
+    if (pendingPlayer.current !== null || visual) return;
     unlockGameAudio();
-    pending.current = true;
-    start();
+    pendingPlayer.current = currentId;
+    setVisual({ playerId: currentId, result: null, rolling: true });
+    timer.current = window.setTimeout(() => {
+      pendingPlayer.current = null;
+      setVisual(null);
+    }, 7000);
     onRoll();
   };
 
-  return { visual, roll, complete, busy: pending.current || visual !== null };
+  return { visual, roll, busy: visual !== null };
 }

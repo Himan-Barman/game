@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chooseBotMove, createGame, finishStep, globalSquare, isSafe, legalMoves, move, resign, roll, seatsFor, trackLength } from './ludo';
+import { PATH4, STARS4, chooseBotMove, createGame, finishStep, globalSquare, homeCell4, isSafe, legalMoves, move, resign, restoreLudoState, roll, seatsFor, trackLength } from './ludo';
 
 const players = (n: number) => Array.from({length:n},(_,i)=>({id:`p${i}`,name:`Player ${i}`}));
 
@@ -10,11 +10,42 @@ describe('Ludo board definitions',()=>{
     expect(new Set(state.players.map(p=>p.seat)).size).toBe(count);
     expect(state.board).toBe(count>4?6:4);
     for(const p of state.players){
-      const route=Array.from({length:trackLength(state)},(_,step)=>globalSquare(state,p.seat,step));
-      expect(new Set(route).size).toBe(trackLength(state));
+      const sharedSteps = count > 4 ? 60 : 51;
+      const route=Array.from({length:sharedSteps},(_,step)=>globalSquare(state,p.seat,step));
+      expect(new Set(route).size).toBe(sharedSteps);
       expect(route.every(s=>s!==null&&s>=0&&s<trackLength(state))).toBe(true);
-      expect(finishStep(state)).toBe(count>4?65:57);
+      expect(globalSquare(state,p.seat,sharedSteps)).toBeNull();
+      expect(finishStep(state)).toBe(count>4?65:56);
     }
+  });
+  it('follows the clockwise cross from each marked start into its own home lane', () => {
+    const state = createGame(players(4));
+    const cells = [
+      [[1,6], [2,6], [0,7], [1,7], [6,7]],
+      [[8,1], [8,2], [7,0], [7,1], [7,6]],
+      [[13,8], [12,8], [14,7], [13,7], [8,7]],
+      [[6,13], [6,12], [7,14], [7,13], [7,8]],
+    ];
+    state.players.forEach(({ seat }, i) => {
+      const track = [0, 1, 50].map(step => PATH4[globalSquare(state, seat, step)!]);
+      expect([...track, homeCell4(seat, 51), homeCell4(seat, 56)]).toEqual(cells[i]);
+      expect(isSafe(state, globalSquare(state, seat, 0)!)).toBe(true);
+    });
+    expect(STARS4.map(square => PATH4[square])).toEqual([[6,2], [2,8], [8,12], [12,6]]);
+  });
+  it('restores legacy positions and preserves the current player', () => {
+    const state = createGame(players(4));
+    const legacy = {
+      ...state,
+      classicPath: undefined,
+      players: [...state.players].sort((a, b) => a.seat - b.seat),
+      turn: 1,
+      tokens: { ...state.tokens, p0: [-1, 51, 52, 57] },
+    };
+    const restored = restoreLudoState(legacy);
+    expect(restored.tokens.p0).toEqual([-1, 50, 51, 56]);
+    expect(restored.players[restored.turn].seat).toBe(1);
+    expect(restoreLudoState(restored)).toBe(restored);
   });
 });
 
@@ -31,7 +62,7 @@ describe('classic rules',()=>{
     const initial=createGame(players(2));
     const afterRoll=roll(initial,3);
     expect(afterRoll.dice).toBeNull();
-    expect(afterRoll.lastRoll).toEqual({value:3,sequence:initial.version+1});
+    expect(afterRoll.lastRoll).toEqual({value:3,sequence:initial.version+1,playerId:'p0'});
     expect(afterRoll.turn).toBe(1);
   });
   it('forfeits a turn on three consecutive sixes',()=>{
@@ -43,11 +74,11 @@ describe('classic rules',()=>{
   });
   it('requires exact home arrival',()=>{
     let s=createGame(players(2));
-    s={...s,tokens:{...s.tokens,p0:[55,-1,-1,-1]}};
+    s={...s,tokens:{...s.tokens,p0:[54,-1,-1,-1]}};
     expect(legalMoves(roll(s,3))).toEqual([]);
     s=roll(s,2);
     expect(legalMoves(s)).toEqual([0]);
-    expect(move(s,0).tokens.p0[0]).toBe(57);
+    expect(move(s,0).tokens.p0[0]).toBe(56);
   });
   it('captures on unsafe squares and protects safe squares',()=>{
     let s=createGame(players(2));

@@ -167,10 +167,9 @@ with sync_playwright() as p:
     expect(b.get_by_text('To both players',exact=True)).to_be_visible()
     expect(guest_page.get_by_text('To both players',exact=True)).to_be_visible()
     a.get_by_role('button',name='Roll dice',exact=False).click()
-    a.wait_for_selector('.physics-dice canvas')
-    a.wait_for_timeout(650)
+    a.wait_for_selector('.arena-seat__dice .die-stage[data-rolling="true"]')
     a.screenshot(path=str(shots/'dice.png'))
-    a.wait_for_selector('.dice-roll-overlay',state='hidden',timeout=12000)
+    a.wait_for_selector('.arena-seat__dice .die-stage[data-rolling="true"]',state='hidden')
     state_a=[frame['state'] for frame in frames[0] if frame.get('state')][-1]
     state_b=[frame['state'] for frame in frames[1] if frame.get('state')][-1]
     assert state_a==state_b,'Independent clients diverged'
@@ -216,8 +215,35 @@ with sync_playwright() as p:
         a.wait_for_selector('.board-stage')
         assert not a.evaluate('document.documentElement.scrollHeight>innerHeight || document.documentElement.scrollWidth>innerWidth')
         a.screenshot(path=str(shots/f'game-{width}.png'))
+        if width == 390:
+            a.evaluate("""() => {
+                const rolls = [5, 2];
+                const random = crypto.getRandomValues.bind(crypto);
+                crypto.getRandomValues = buffer => {
+                    if (!(buffer instanceof Uint32Array && buffer.length === 1 && rolls.length)) return random(buffer);
+                    buffer[0] = rolls.shift();
+                    return buffer;
+                };
+            }""")
+            a.get_by_role('button',name='Roll dice',exact=True).click()
+            pieces = a.locator('.ludo-board .legal-token')
+            expect(pieces).to_have_count(4)
+            expect(a.locator('.arena-footer button',has_text='Piece')).to_have_count(0)
+            a.get_by_role('button',name='Move You token 1',exact=True).click()
+            expect(a.locator('.ludo-board .game-token[data-step="0"]')).to_have_count(1)
+            a.get_by_role('button',name='Roll dice',exact=True).click()
+            expect(pieces).to_have_count(1)
+            a.evaluate("""() => {
+                window.pawnSteps = [];
+                new MutationObserver(records => {
+                    for (const record of records) window.pawnSteps.push(Number(record.target.dataset.step));
+                }).observe(document.querySelector('.ludo-board'), {subtree: true, attributes: true, attributeFilter: ['data-step']});
+            }""")
+            pieces.first.press('Enter')
+            expect(a.locator('.ludo-board .game-token[data-step="3"]')).to_have_count(1)
+            assert a.evaluate('window.pawnSteps') == [1, 2, 3]
     a.goto(BASE+'/settings')
     expect(a.locator('.account-top__brand')).to_contain_text('@qa_'+suffix+'_1')
     assert not errors,errors
     browser.close()
-    print(json.dumps({'passed':True,'checks':['verified registration and welcome email','profile details and avatar','player ID friend search','live friend presence','direct chat between accounts','six-digit private room joined from Home','HttpOnly sessions','independent clients','public, private and multi-recipient room chat','authoritative dice','WebGL animation','WebRTC peers','mute','push-to-talk','reconnect','password change','desktop and mobile overflow'],'consoleErrors':errors}))
+    print(json.dumps({'passed':True,'checks':['verified registration and welcome email','profile details and avatar','player ID friend search','live friend presence','direct chat between accounts','six-digit private room joined from Home','HttpOnly sessions','independent clients','public, private and multi-recipient room chat','authoritative dice in the player card','highlighted pieces and square-by-square movement','WebRTC peers','mute','push-to-talk','reconnect','password change','desktop and mobile overflow'],'consoleErrors':errors}))
