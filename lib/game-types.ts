@@ -16,6 +16,7 @@ export type Room = {
   state?: LudoState;
   chat: { id: string; playerId?: string; name: string; text: string; time: number; recipients?: string[] }[];
   deadline: number | null;
+  serverTime?: number;
 };
 
 export const MODE_LABEL: Record<Mode, string> = {

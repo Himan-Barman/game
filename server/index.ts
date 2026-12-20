@@ -4,14 +4,16 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeF
 import { dirname } from 'node:path';
 import { WebSocketServer, WebSocket } from 'ws';
 import { z } from 'zod';
-import { chooseBotMove, createGame, legalMoves, move, restoreLudoState, roll, type LudoState } from '../lib/ludo';
-import { turnActionDelay } from '../lib/ludo-timing';
+import { applyCommand, cancelMatch, createGame, restoreLudoState, type LudoState } from '../lib/ludo';
+import { automaticCommand } from '../games/ludo/controller';
+import { actionDeadline, turnActionDelay } from '../lib/ludo-timing';
 import { type VoiceControl, type VoiceLink } from '../lib/game-types';
 
 import { openDatabase, migrate } from './database';
 import { Accounts, resendMailer, type Mailer } from './accounts';
 import { api, sessionCookie } from './api';
 import { GameStore, newMatchId } from './game-store';
+import { findReceipt, rememberAction, type ActionReceipt } from './action-receipts';
 
 import { EmailVerification, sendVerification } from './email-verification';
 async function main() {
@@ -24,7 +26,7 @@ const verification = new EmailVerification(devMailboxFile ? (email,code)=>mailer
 const emailEnabled = Boolean(devMailboxFile || (process.env.RESEND_API_KEY && process.env.RESEND_FROM));
 type Guest = { id: string; secret: string; name: string; verifiedEmail?: string; accountId?: string };
 type Member = { id: string; name: string; ready: boolean; bot?: boolean };
-type Room = { code: string; capacity: number; private: boolean; host: string; members: Member[]; state?: LudoState; matchId?: string; lastAction?: {id:string;version:number}; chat: { id: string; playerId?: string; name: string; text: string; time: number; recipients?: string[] }[]; deadline?: number; timer?: NodeJS.Timeout; actions: Set<string> };
+type Room = { code: string; capacity: number; private: boolean; host: string; members: Member[]; state?: LudoState; matchId?: string; lastAction?: {id:string;version:number}; chat: { id: string; playerId?: string; name: string; text: string; time: number; recipients?: string[] }[]; deadline?: number; timer?: NodeJS.Timeout; actions: Set<string>; receipts?:ActionReceipt[] };
 const rooms = new Map<string, Room>();
 const guests = new Map<string, Guest>();
 const sockets = new Map<string, WebSocket>();
@@ -67,7 +69,7 @@ const handler = accounts ? api(accounts,allowedOrigin,{
 if (dataFile && existsSync(dataFile)) {
   const saved = JSON.parse(readFileSync(dataFile,'utf8')) as {guests:Guest[];rooms:(Omit<Room,'actions'|'timer'>&{actions:string[]})[]};
   for (const guest of saved.guests) guests.set(guest.id,guest);
-  for (const entry of saved.rooms) rooms.set(entry.code,{...entry,actions:new Set(entry.actions)});
+  for (const entry of saved.rooms) rooms.set(entry.code,{...entry,actions:new Set(entry.actions.slice(-256)),receipts:entry.receipts?.slice(-256)});
 }
 async function persist(closedRoom?: Room) {
   if (store) {
@@ -108,7 +110,7 @@ const error = (ws: WebSocket, message: string) => send(ws, { type: 'error', mess
 const roomOf = (id: string) => [...rooms.values()].find(r => r.members.some(m => m.id === id));
 async function broadcast(room: Room) {
   await persist();
-  const payload = { type: 'room', code: room.code, capacity: room.capacity, private: room.private, host: room.host, members: room.members.map(m => ({ ...m, connected: m.bot || sockets.has(m.id) })), state: room.state, chat: room.chat, deadline: room.deadline ?? null };
+  const payload = { type: 'room', code: room.code, capacity: room.capacity, private: room.private, host: room.host, members: room.members.map(m => ({ ...m, connected: m.bot || sockets.has(m.id) })), state: room.state, chat: room.chat, deadline: room.deadline ?? null, serverTime:Date.now() };
   const hidden=new Set<string>();
   const blocked=new Map<string,Set<string>>();
   if(connection) {
@@ -134,20 +136,17 @@ async function privateCode(): Promise<string> {
   }
   throw new Error('Could not reserve a room code.');
 }
-async function schedule(room: Room, previous?: LudoState) {
+async function schedule(room: Room, previous?: LudoState, recovering = false) {
   if (room.timer) clearTimeout(room.timer);
   const state = room.state;
   if (!state || state.phase === 'finished') { room.deadline = undefined; await broadcast(room); return; }
-  const current = state.players[state.turn];
-  const isBot = Boolean(current.bot);
   const actionTime = turnActionDelay(state, previous);
-  room.deadline = Date.now() + actionTime;
+  room.deadline = actionDeadline(Date.now(), actionTime, recovering ? room.deadline : undefined);
   await broadcast(room);
   room.timer = setTimeout(() => enqueue(async () => {
-    if (!room.state || room.state.version !== state.version) return;
+    if (rooms.get(room.code) !== room || !room.state || room.state.version !== state.version) return;
     try {
-      if (room.state.phase === 'roll') room.state = roll(room.state, randomInt(1,7));
-      else if (room.state.phase === 'move') room.state = move(room.state, isBot ? chooseBotMove(room.state, current.bot!) : legalMoves(room.state)[0]);
+      room.state = applyCommand(room.state, automaticCommand(room.state, () => randomInt(1,7)));
     } catch (e) { console.error('Turn timer failed', e);return; }
     await schedule(room, state);
   }), Math.max(0, room.deadline - Date.now()));
@@ -289,8 +288,7 @@ wss.on('connection', (ws,req) => {
         clearTimeout(room.timer);
         room.deadline = undefined;
         if (room.state.phase !== 'finished') {
-          room.state = { ...room.state, phase: 'finished', dice: null, cancelled: true,
-            version: room.state.version + 1, event: `${member.name} left the match.` };
+          room.state = cancelMatch(room.state, member.id);
         }
         rooms.delete(room.code);
         await persist(room);
@@ -331,13 +329,19 @@ wss.on('connection', (ws,req) => {
     }
     if (message.type === 'roll' || message.type === 'move') {
       const state = room.state;
-      if (state && room.actions.has(message.actionId)) { send(ws,{type:'ack',actionId:message.actionId,version:state.version}); return; }
-      if (!state || state.players[state.turn].id !== guest.id) { error(ws,'It is not your turn'); return; }
-      if (room.actions.has(message.actionId)) { send(ws,{type:'ack',actionId:message.actionId,version:state.version}); return; }
-      if (state.version !== message.version) { await broadcast(room); return; }
       try {
-        room.state = message.type === 'roll' ? roll(state,randomInt(1,7)) : move(state,message.token);
+        const receipt = findReceipt(room.receipts ?? [],guest.id,message);
+        if (receipt) { send(ws,{type:'ack',actionId:message.actionId,version:receipt.committedVersion}); return; }
+      } catch (e) { error(ws,e instanceof Error ? e.message : 'Invalid action'); return; }
+      if (!state || state.players[state.turn].id !== guest.id) { error(ws,'It is not your turn'); return; }
+      if (state.version !== message.version) { await broadcast(room); error(ws,'The match changed. Please try again.'); return; }
+      try {
+        room.state = applyCommand(state, message.type === 'roll'
+          ? { type:'roll', playerId:guest.id, version:message.version, dice:randomInt(1,7) }
+          : { type:'move', playerId:guest.id, version:message.version, token:message.token });
         room.actions.add(message.actionId);
+        if (room.actions.size > 256) room.actions.delete(room.actions.values().next().value!);
+        room.receipts = rememberAction(room.receipts ?? [],guest.id,message,room.state.version);
         room.lastAction={id:message.actionId,version:room.state.version};
       } catch(e) { error(ws,e instanceof Error?e.message:'Invalid action');return; }
       await schedule(room, state);
@@ -356,7 +360,7 @@ async function boot() {
     const saved=await store.load();
     if(saved.rooms.length || saved.guests.length) { rooms.clear();guests.clear(); }
     for(const guest of saved.guests) guests.set(guest.id,guest);
-    for(const entry of saved.rooms) rooms.set(entry.code,{...entry,actions:new Set(entry.actions)});
+    for(const entry of saved.rooms) rooms.set(entry.code,{...entry,actions:new Set(entry.actions.slice(-256)),receipts:entry.receipts?.slice(-256)});
   }
   for (const room of rooms.values()) {
     if (!room.state) continue;
@@ -364,7 +368,7 @@ async function boot() {
     if (!room.matchId) room.matchId = newMatchId();
   }
   if (store) await persist();
-  for(const room of rooms.values()) if(room.state && room.state.phase!=='finished') await schedule(room);
+  for(const room of rooms.values()) if(room.state && room.state.phase!=='finished') await schedule(room, undefined, true);
   server.listen(port,()=>console.log(`Bro Play game server listening on ${port}`));
 }
 void boot().catch(error=>{console.error('Startup failed',error);process.exit(1);});

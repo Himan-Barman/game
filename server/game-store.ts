@@ -1,9 +1,10 @@
 import { randomUUID, createHash } from 'node:crypto';
 import type { LudoState } from '../lib/ludo';
 import type { Database } from './database';
+import type { ActionReceipt } from './action-receipts';
 
 export type StoredGuest = { id: string; secret: string; name: string; accountId?: string; verifiedEmail?: string };
-export type StoredRoom = { code: string; capacity: number; private: boolean; host: string; members: {id:string;name:string;bot?:boolean;ready:boolean}[]; state?: LudoState; matchId?: string; lastAction?: {id:string;version:number}; chat: {id:string;playerId?:string;name:string;text:string;time:number;recipients?:string[]}[]; actions: string[]; deadline?: number };
+export type StoredRoom = { code: string; capacity: number; private: boolean; host: string; members: {id:string;name:string;bot?:boolean;ready:boolean}[]; state?: LudoState; matchId?: string; lastAction?: {id:string;version:number}; chat: {id:string;playerId?:string;name:string;text:string;time:number;recipients?:string[]}[]; actions: string[]; deadline?: number; receipts?:ActionReceipt[] };
 
 /** One game process owns its rooms. All writes are awaited before broadcasting. */
 export class GameStore {
@@ -39,7 +40,7 @@ export class GameStore {
           await sql.query("INSERT INTO matches(id,game_id,room_code) VALUES($1,'ludo',$2) ON CONFLICT DO NOTHING",[room.matchId,room.code]);
           for(const player of room.state.players) await sql.query('INSERT INTO match_participants(match_id,player_id,user_id,name,bot) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING',[room.matchId,player.id,accountIds.has(player.id)?player.id:null,player.name,Boolean(player.bot)]);
           await sql.query(`INSERT INTO game_states(match_id,version,state) VALUES($1,$2,$3) ON CONFLICT(match_id) DO UPDATE SET version=excluded.version,state=excluded.state WHERE game_states.version<=excluded.version`,[room.matchId,room.state.version,JSON.stringify(room.state)]);
-          await sql.query('INSERT INTO game_events(match_id,version,action_id,event) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[room.matchId,room.state.version,room.lastAction?.version===room.state.version?room.lastAction.id:null,JSON.stringify({description:room.state.event,lastRoll:room.state.lastRoll})]);
+          await sql.query('INSERT INTO game_events(match_id,version,action_id,event) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[room.matchId,room.state.version,room.lastAction?.version===room.state.version?room.lastAction.id:null,JSON.stringify({description:room.state.event,lastRoll:room.state.lastRoll,ruleset:room.state.ruleset,transition:room.state.lastEvent})]);
           if(room.state.phase==='finished') {
             await sql.query('UPDATE matches SET finished_at=COALESCE(finished_at,now()) WHERE id=$1',[room.matchId]);
             const standings=room.state.cancelled ? [] : [...room.state.rankings,...room.state.players.filter(player=>!room.state!.rankings.includes(player.id)).map(player=>player.id)];

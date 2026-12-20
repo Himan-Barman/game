@@ -34,17 +34,17 @@ function PlayerSeat({player,state,active,canRoll,isYou,diceRoll,showDice,onRoll,
   </div>;
 }
 
-export function ArenaView({voice,state,room,mode,playerId,deadline,tick,error,chatInput,panel,onRoll,onMove,onNew,onLeave,onChatInput,onChatSend,onPanelChange}:{voice:RoomVoice;state:LudoState;room:Room|null;mode:Mode;playerId?:string;deadline:number|null;tick:number;error:string;chatInput:string;panel:Panel;onRoll:()=>void;onMove:(token:number)=>void;onNew:()=>void;onLeave:()=>void;onChatInput:(text:string)=>void;onChatSend:(text:string,recipients?:string[])=>void;onPanelChange:(panel:Panel)=>void}) {
+export function ArenaView({voice,state,room,mode,playerId,connected=true,deadline,tick,error,chatInput,panel,onRoll,onMove,onNew,onLeave,onChatInput,onChatSend,onPanelChange}:{voice:RoomVoice;state:LudoState;room:Room|null;mode:Mode;playerId?:string;connected?:boolean;deadline:number|null;tick:number;error:string;chatInput:string;panel:Panel;onRoll:()=>void;onMove:(token:number)=>void;onNew:()=>void;onLeave:()=>void;onChatInput:(text:string)=>void;onChatSend:(text:string,recipients?:string[])=>void;onPanelChange:(panel:Panel)=>void}) {
   const leaveDialog = useRef<HTMLDialogElement>(null);
   const current=state.players[state.turn];
-  const canAct=state.phase!=='finished' && current?.id===playerId;
+  const canAct=connected && state.phase!=='finished' && current?.id===playerId;
   const seconds=deadline && !current.bot && state.phase!=='finished'
     ? Math.max(0, Math.min(PLAYER_ACTION_MS / 1000, Math.ceil((deadline - tick) / 1000)))
     : null;
   const clock = seconds === null ? null : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   const {visual:diceRoll,roll:animateRoll,busy:diceBusy}=useDiceRollAnimation(state.lastRoll,current.id,onRoll,error);
   const {positions,moving,returning,duration}=useTokenAnimation(state.tokens,diceBusy);
-  const busy = diceBusy || moving;
+  const busy = diceBusy || moving || !connected;
   const local=mode==='local'||mode==='computer';
   const viewer = state.players.find(player=>player.id===(local?state.players[0].id:playerId)) ?? state.players[0];
   const rotation = boardRotation(state.board, viewer.seat);

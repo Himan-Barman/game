@@ -56,7 +56,8 @@ with sync_playwright() as p:
             page.wait_for_timeout(230)
             page.screenshot(path=str(shots / 'ludo-dice-tumble.png'))
         resting = page.locator('.arena-seat__dice .die-resting')
-        expect(resting).to_have_attribute('aria-label', f'Dice shows {value}', timeout=4000)
+        # The settled face is held briefly before an automatic move/turn change.
+        page.wait_for_function("value => document.querySelector('.arena-seat__dice .die-resting')?.getAttribute('aria-label') === `Dice shows ${value}`", arg=value, timeout=4000)
         assert page.locator('.arena-seat__dice .die-side').count() == 0, 'Only one face should remain at rest'
         if manual:
             pawn = page.locator(f'.legal-token[data-player-id="{player}"][data-token="0"]')
@@ -108,6 +109,14 @@ with sync_playwright() as p:
         page.screenshot(path=str(shots / f'ludo-upgrade-{label}.png'))
         print(label, 'fits; player at bottom left', flush=True)
 
+    saved = page.evaluate("JSON.parse(sessionStorage.getItem('broplay-match:local'))")
+    page.reload()
+    expect(page.locator('.play-arena')).to_be_visible()
+    restored = page.evaluate("JSON.parse(sessionStorage.getItem('broplay-match:local'))")
+    assert restored['state'] == saved['state'], 'Refresh must restore the same local state'
+    assert restored['deadline'] == saved['deadline'], 'Refresh must not reset the turn timer'
+    print('Local refresh restores state and remaining turn time', flush=True)
+    page.evaluate("sessionStorage.removeItem('broplay-match:local')")
     page.set_viewport_size({'width':390,'height':844})
     page.goto(BASE + '/play/ludo?mode=local')
     page.get_by_role('group', name='Number of players').get_by_role('button', name='6', exact=True).click()
@@ -122,6 +131,15 @@ with sync_playwright() as p:
     expect(page.locator('.legal-token')).to_have_count(4)
     page.locator('.legal-token[data-token="0"]').click()
     expect(page.locator('.game-token[data-player-id="local-0"][data-token="0"]')).to_have_attribute('data-step','0')
+    page.set_viewport_size({'width':1440,'height':900})
+    page.goto(BASE + '/play/ludo?mode=computer')
+    page.get_by_role('group', name='Number of players').get_by_role('button', name='2', exact=True).click()
+    page.get_by_label('COMPUTER LEVEL', exact=True).select_option('hard')
+    page.get_by_role('button', name='Start game', exact=True).click()
+    page.evaluate('window.testRolls = [1,6]')
+    page.get_by_role('button', name='Roll dice', exact=True).click()
+    page.wait_for_function("() => JSON.parse(sessionStorage.getItem('broplay-match:computer')).state.tokens['local-1'].some(step => step >= 0)", timeout=12000)
+    print('Computer mode rolls and selects a legal move with hard difficulty', flush=True)
     assert not errors, errors
     browser.close()
     print('PASS: one resting face, synchronized sound and mute, automatic moves, step-by-step advance/capture, responsive layouts, six-player orientation, reduced motion, no page errors.')

@@ -34,6 +34,29 @@ beforeAll(async()=>{
 afterAll(()=>{for(const ws of clients)ws.close();server?.kill();});
 
 describe('authoritative room server',()=>{
+  it('runs computer turns through the engine in a private room',async()=>{
+    const host=await connect('Private bot host');
+    const created=waitMessage(host.ws,data=>data.type==='room');
+    send(host.ws,{type:'create',capacity:2});await created;
+    const added=waitMessage(host.ws,data=>data.type==='room'&&data.members.length===2);
+    send(host.ws,{type:'addBot'});const lobby=await added;
+    const botId=lobby.members.find((member:any)=>member.bot).id;
+    const started=waitMessage(host.ws,data=>data.type==='room'&&data.state);
+    send(host.ws,{type:'start'});let state:LudoState=(await started).state;
+    while(state.players[state.turn].id===host.guest.id) {
+      const update=waitMessage(host.ws,data=>data.type==='room'&&data.state?.version>state.version);
+      send(host.ws,{type:state.phase==='roll'?'roll':'move',token:legalMoves(state)[0],actionId:crypto.randomUUID(),version:state.version});
+      state=(await update).state;
+    }
+    const botRoll=await waitMessage(host.ws,data=>data.type==='room'&&data.state?.lastEvent?.playerId===botId&&data.state.lastEvent.kind==='roll',6000);
+    expect(botRoll.state.lastRoll.playerId).toBe(botId);
+    expect(botRoll.state.ruleset).toBe('broplay-classic-v1');
+    if(botRoll.state.phase==='move') {
+      const botMove=await waitMessage(host.ws,data=>data.type==='room'&&data.state?.lastEvent?.playerId===botId&&data.state.lastEvent.kind==='move',6000);
+      expect(botMove.state.tokens[botId].some((step:number)=>step===0)).toBe(true);
+    }
+    const left=waitMessage(host.ws,data=>data.type==='left');send(host.ws,{type:'leave'});await left;
+  });
   it('automatically moves a single legal piece and synchronizes both clients', async () => {
     const players = [await connect('Auto Ada'), await connect('Auto Ben')];
     const started = players.map(player => waitMessage(player.ws, data => data.type === 'room' && data.state));
@@ -61,7 +84,7 @@ describe('authoritative room server',()=>{
     }
     throw new Error('No single-piece roll was reached');
   });
-  for(const count of [2,3,4,6]) it(`matches ${count} independent clients into one public game`,async()=>{
+  for(const count of [2,3,4,5,6]) it(`matches ${count} independent clients into one public game`,async()=>{
     const players=[];
     for(let index=0;index<count;index++) players.push(await connect(`Public ${count}-${index}`));
     const started=players.map(player=>waitMessage(player.ws,data=>data.type==='room' && data.state?.phase==='roll'));
