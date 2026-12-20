@@ -6,6 +6,7 @@ import json
 import re
 import os
 import time
+import urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
@@ -15,6 +16,12 @@ shots.mkdir(parents=True,exist_ok=True)
 suffix=str(int(time.time()))
 errors=[]
 mailbox=Path(os.environ.get('DEV_MAILBOX_FILE','data/dev-email.jsonl'))
+for attempt in range(30):
+    try:
+        if json.load(urllib.request.urlopen(BASE+'/api/config',timeout=2)).get('email'): break
+    except Exception: pass
+    time.sleep(.5)
+else: raise RuntimeError('The game API and development mailbox must be ready before this test.')
 
 def latest_mail(email,purpose):
     assert mailbox.exists(),f'Dev mailbox missing: {mailbox}'
@@ -126,7 +133,7 @@ with sync_playwright() as p:
     a.set_viewport_size({'width':1440,'height':900})
     a.screenshot(path=str(shots/'home.png'))
     a.goto(BASE+'/play/ludo?mode=private')
-    a.get_by_role('button',name='2',exact=True).click()
+    a.get_by_role('button',name='3',exact=True).click()
     a.get_by_role('button',name='Create room',exact=True).click()
     code=a.locator('.room-invite strong').inner_text()
     assert re.fullmatch(r'\d{6}',code)
@@ -134,11 +141,31 @@ with sync_playwright() as p:
     b.get_by_label('Six-digit room ID',exact=True).fill(code)
     b.get_by_role('button',name='Join match',exact=True).click()
     b.get_by_role('button',name='ready',exact=False).click()
+    guest_context=browser.new_context(viewport={'width':390,'height':844})
+    guest_page=guest_context.new_page()
+    guest_page.on('pageerror',lambda error:errors.append(str(error)))
+    guest_page.goto(BASE+'/play/ludo?mode=private&room='+code)
+    guest_page.get_by_role('button',name='ready',exact=False).click()
     a.get_by_role('button',name='Start match',exact=False).click()
-    for page in pages: page.wait_for_selector('.board-stage')
+    for page in [*pages,guest_page]: page.wait_for_selector('.board-stage')
+    assert a.locator('.play-header').count()==0
+    for page in [*pages,guest_page]: page.get_by_role('button',name='Open match chat').click()
     a.get_by_label('Chat message',exact=True).fill('Browser integration hello')
     a.get_by_role('button',name='Send message',exact=True).click()
     expect(b.get_by_text('Browser integration hello',exact=True)).to_be_visible()
+    expect(guest_page.get_by_text('Browser integration hello',exact=True)).to_be_visible()
+    a.wait_for_timeout(1600)
+    a.locator('.match-room-panel .audience-picker').get_by_role('button',name='Player 2').click()
+    a.get_by_label('Chat message',exact=True).fill('Only Player 2')
+    a.get_by_role('button',name='Send message',exact=True).click()
+    expect(b.get_by_text('Only Player 2',exact=True)).to_be_visible()
+    expect(guest_page.get_by_text('Only Player 2',exact=True)).to_have_count(0)
+    a.wait_for_timeout(1600)
+    a.locator('.match-room-panel .audience-picker button').last.click()
+    a.get_by_label('Chat message',exact=True).fill('To both players')
+    a.get_by_role('button',name='Send message',exact=True).click()
+    expect(b.get_by_text('To both players',exact=True)).to_be_visible()
+    expect(guest_page.get_by_text('To both players',exact=True)).to_be_visible()
     a.get_by_role('button',name='Roll dice',exact=False).click()
     a.wait_for_selector('.physics-dice canvas')
     a.wait_for_timeout(650)
@@ -149,16 +176,27 @@ with sync_playwright() as p:
     assert state_a==state_b,'Independent clients diverged'
     assert state_a['lastRoll']['value'] in range(1,7)
     for page in pages:
-        page.locator('.voice-panel summary').click()
-        page.get_by_role('button',name='Enable microphone').click()
+        page.get_by_role('button',name='Close panel').click()
+        page.get_by_role('button',name='Open voice controls').click()
+        page.get_by_role('button',name='Join voice').click()
     for page in pages: expect(page.get_by_text('2 connected',exact=True)).to_be_visible(timeout=20000)
+    listen=a.locator('.voice-panel .audience-picker').nth(0)
+    speak=a.locator('.voice-panel .audience-picker').nth(1)
+    listen.get_by_role('button',name='Player 2').click()
+    expect(listen.get_by_role('button',name='Player 2')).to_have_attribute('aria-pressed','true')
+    speak.get_by_role('button',name='Player 2').click()
+    speak.locator('button').last.click()
+    expect(speak.get_by_role('button',name='Player 2')).to_have_attribute('aria-pressed','true')
+    expect(speak.locator('button').last).to_have_attribute('aria-pressed','true')
+    speak.get_by_role('button',name='Everyone').click()
     a.get_by_role('button',name='Mute',exact=True).click()
     expect(a.get_by_role('button',name='Unmute',exact=True)).to_be_visible()
     a.get_by_label('Push to talk',exact=True).check()
     expect(a.get_by_role('button',name='Hold to speak')).to_be_visible()
     b.reload()
     b.wait_for_selector('.board-stage')
-    expect(b.get_by_text('Microphone off',exact=True)).to_be_visible()
+    b.get_by_role('button',name='Open voice controls').click()
+    expect(b.get_by_text('Join to hear and speak with players',exact=True)).to_be_visible()
     assert [frame for frame in frames[1] if frame.get('type')=='welcome'][-1]['name']=='Player 2'
     a.goto(BASE+'/settings')
     expect(a.get_by_role('heading',name='Settings',exact=True)).to_be_visible()
@@ -182,4 +220,4 @@ with sync_playwright() as p:
     expect(a.locator('.account-top__brand')).to_contain_text('@qa_'+suffix+'_1')
     assert not errors,errors
     browser.close()
-    print(json.dumps({'passed':True,'checks':['verified registration and welcome email','profile details and avatar','player ID friend search','live friend presence','direct chat between accounts','six-digit private room joined from Home','HttpOnly sessions','independent clients','room text chat','authoritative dice','WebGL animation','WebRTC peers','mute','push-to-talk','reconnect','password change','desktop and mobile overflow'],'consoleErrors':errors}))
+    print(json.dumps({'passed':True,'checks':['verified registration and welcome email','profile details and avatar','player ID friend search','live friend presence','direct chat between accounts','six-digit private room joined from Home','HttpOnly sessions','independent clients','public, private and multi-recipient room chat','authoritative dice','WebGL animation','WebRTC peers','mute','push-to-talk','reconnect','password change','desktop and mobile overflow'],'consoleErrors':errors}))

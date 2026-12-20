@@ -16,8 +16,8 @@ export type LudoState = {
   event: string;
 };
 
-export const COLORS = ['#ed6474', '#5c9cff', '#f8c76b', '#51d5aa', '#b18aff', '#f49b65'];
-export const SEAT_NAMES = ['Coral', 'Blue', 'Gold', 'Mint', 'Violet', 'Amber'];
+export const COLORS = ['#0ba76d', '#ed4a55', '#278fd5', '#f5c83c', '#a779e4', '#f49b65'];
+export const SEAT_NAMES = ['Green', 'Red', 'Blue', 'Yellow', 'Violet', 'Amber'];
 export const PATH4: [number, number][] = [
   [6,0],[6,1],[6,2],[6,3],[6,4],[6,5],
   [5,6],[4,6],[3,6],[2,6],[1,6],[0,6],[0,7],[0,8],

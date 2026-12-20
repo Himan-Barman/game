@@ -3,7 +3,7 @@ import type { LudoState } from '../lib/ludo';
 import type { Database } from './database';
 
 export type StoredGuest = { id: string; secret: string; name: string; accountId?: string; verifiedEmail?: string };
-export type StoredRoom = { code: string; capacity: number; private: boolean; host: string; members: {id:string;name:string;bot?:boolean;ready:boolean}[]; state?: LudoState; matchId?: string; lastAction?: {id:string;version:number}; chat: {id:string;playerId?:string;name:string;text:string;time:number}[]; actions: string[]; deadline?: number };
+export type StoredRoom = { code: string; capacity: number; private: boolean; host: string; members: {id:string;name:string;bot?:boolean;ready:boolean}[]; state?: LudoState; matchId?: string; lastAction?: {id:string;version:number}; chat: {id:string;playerId?:string;name:string;text:string;time:number;recipients?:string[]}[]; actions: string[]; deadline?: number };
 
 /** One game process owns its rooms. All writes are awaited before broadcasting. */
 export class GameStore {
@@ -43,7 +43,7 @@ export class GameStore {
             for(const [index,playerId] of standings.entries()) await sql.query('INSERT INTO match_results(match_id,player_id,place) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[room.matchId,playerId,index+1]);
           }
         }
-        for(const message of room.chat) await sql.query('INSERT INTO chat_messages(id,room_code,user_id,player_id,body,created_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING',[message.id,room.code,accountIds.has(message.playerId ?? '')?message.playerId:null,message.playerId ?? 'legacy',message.text,new Date(message.time)]);
+        for(const message of room.chat) await sql.query('INSERT INTO chat_messages(id,room_code,user_id,player_id,body,created_at,recipients) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',[message.id,room.code,accountIds.has(message.playerId ?? '')?message.playerId:null,message.playerId ?? 'legacy',message.text,new Date(message.time),message.recipients ?? null]);
       }
     });
     this.fingerprints=fingerprints;

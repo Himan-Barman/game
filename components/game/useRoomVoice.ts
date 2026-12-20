@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-type Peer={connection:RTCPeerConnection;audio:HTMLAudioElement;pending:RTCIceCandidateInit[];analyser?:AnalyserNode};
+type Peer={connection:RTCPeerConnection;audio:HTMLAudioElement;pending:RTCIceCandidateInit[];analyser?:AnalyserNode;sender?:RTCRtpSender};
 export function useRoomVoice(roomCode:string|undefined,playerId:string|undefined,send:(message:object)=>void) {
   const peers=useRef(new Map<string,Peer>());
   const stream=useRef<MediaStream|null>(null);
@@ -9,6 +9,8 @@ export function useRoomVoice(roomCode:string|undefined,playerId:string|undefined
   const localMeter=useRef<AnalyserNode|null>(null);
   const servers=useRef<RTCIceServer[]>([]);
   const active=useRef(false);
+  const listening=useRef<string[]|null>(null);
+  const speakingTo=useRef<string[]|null>(null);
   const generation=useRef(0);
   const [joined,setJoined]=useState(false);
   const [muted,setMuted]=useState(false);
@@ -17,6 +19,8 @@ export function useRoomVoice(roomCode:string|undefined,playerId:string|undefined
   const [connected,setConnected]=useState<string[]>([]);
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
+  const [listenAudience,setListenAudience]=useState<string[]|null>(null);
+  const [speakAudience,setSpeakAudience]=useState<string[]|null>(null);
   const closePeer=useCallback((id:string)=>{
     const peer=peers.current.get(id);
     if(peer) {peer.connection.close();peer.audio.pause();peer.audio.srcObject=null;peer.audio.remove();peers.current.delete(id);}
@@ -28,7 +32,8 @@ export function useRoomVoice(roomCode:string|undefined,playerId:string|undefined
     stream.current?.getTracks().forEach(track=>track.stop());stream.current=null;
     for(const id of peers.current.keys()) closePeer(id);
     void context.current?.close();context.current=null;localMeter.current=null;
-    setJoined(false);setSpeaking([]);setMuted(false);setPushToTalk(false);
+    listening.current=null;speakingTo.current=null;
+    setJoined(false);setSpeaking([]);setMuted(false);setPushToTalk(false);setListenAudience(null);setSpeakAudience(null);
   },[closePeer]);
   useEffect(()=>()=>{send({type:'voiceLeave'});stop();},[roomCode,send,stop]);
   useEffect(()=>{
@@ -67,9 +72,10 @@ export function useRoomVoice(roomCode:string|undefined,playerId:string|undefined
   const makePeer=useCallback((id:string)=>{
     const existing=peers.current.get(id);if(existing)return existing;
     const connection=new RTCPeerConnection({iceServers:servers.current});
-    const audio=new Audio();audio.autoplay=true;
+    const audio=new Audio();audio.autoplay=true;audio.muted=Boolean(listening.current && !listening.current.includes(id));
     const peer:Peer={connection,audio,pending:[]};peers.current.set(id,peer);
-    for(const track of stream.current?.getTracks() ?? []) connection.addTrack(track,stream.current!);
+    for(const track of stream.current?.getTracks() ?? []) peer.sender=connection.addTrack(track,stream.current!);
+    if(speakingTo.current && !speakingTo.current.includes(id)) void peer.sender?.replaceTrack(null);
     connection.onicecandidate=event=>{if(event.candidate)send({type:'voiceSignal',to:id,signal:{candidate:event.candidate.toJSON()}});};
     connection.ontrack=event=>{
       const media=event.streams[0] ?? new MediaStream([event.track]);audio.srcObject=media;
@@ -108,7 +114,9 @@ export function useRoomVoice(roomCode:string|undefined,playerId:string|undefined
     } catch {setError('Voice could not connect. Leave voice and try again.');}
   },[closePeer,makePeer,playerId,send]);
   const microphone=(enabled:boolean)=>stream.current?.getAudioTracks().forEach(track=>{track.enabled=enabled;});
-  return {joined,muted,pushToTalk,speaking,connected,error,busy,join,receive,stop,
+  const setListen=(ids:string[]|null)=>{listening.current=ids;setListenAudience(ids);for(const [id,peer] of peers.current)peer.audio.muted=Boolean(ids && !ids.includes(id));};
+  const setSpeak=(ids:string[]|null)=>{speakingTo.current=ids;setSpeakAudience(ids);const track=stream.current?.getAudioTracks()[0] ?? null;for(const [id,peer] of peers.current)void peer.sender?.replaceTrack(!ids||ids.includes(id)?track:null).catch(()=>setError('Could not update microphone recipients. Try reconnecting voice.'));};
+  return {joined,muted,pushToTalk,speaking,connected,error,busy,join,receive,stop,listenAudience,speakAudience,setListen,setSpeak,
     leave:()=>{send({type:'voiceLeave'});stop();},
     toggleMute:()=>{microphone(muted && !pushToTalk);setMuted(!muted);},
     togglePush:()=>{microphone(pushToTalk && !muted);setPushToTalk(!pushToTalk);},

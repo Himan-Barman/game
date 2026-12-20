@@ -17,6 +17,11 @@ const ringPoint = (n: number, radius: number): [number, number] => {
   const a = (-90 + n * 6) * Math.PI / 180;
   return [300 + Math.cos(a) * radius, 300 + Math.sin(a) * radius];
 };
+const starPath=(cx:number,cy:number,outer:number,inner:number)=>Array.from({length:10},(_,i)=>{
+  const angle=(-90+i*36)*Math.PI/180;
+  const radius=i%2?inner:outer;
+  return `${i?'L':'M'}${cx+Math.cos(angle)*radius} ${cy+Math.sin(angle)*radius}`;
+}).join(' ')+' Z';
 
 export function LudoBoard({ state, onToken, activePlayerId, palette = COLORS }: Props) {
   const valid = activePlayerId === state.players[state.turn]?.id ? legalMoves(state) : [];
@@ -47,22 +52,23 @@ export function LudoBoard({ state, onToken, activePlayerId, palette = COLORS }: 
   return <svg className="ludo-board" viewBox="0 0 600 600" role="img" aria-label={`${state.board === 4 ? 'Four' : 'Six'} seat Ludo board`}>
     <rect x="0" y="0" width="600" height="600" rx="22" fill="#111b2e" />
     {state.board === 4 ? <>
-      <rect x="1" y="1" width="598" height="598" rx="20" fill="#f5f1e9" />
+      <rect x="1" y="1" width="598" height="598" rx="20" fill="#e9e3d8" stroke="#fff9ef" strokeWidth="2" />
       {baseOrigins.map(([x,y], seat) => <g key={seat}>
         <rect x={x*C+3} y={y*C+3} width={6*C-6} height={6*C-6} rx="16" fill={palette[seat]} />
-        <rect x={(x+1.05)*C} y={(y+1.05)*C} width={3.9*C} height={3.9*C} rx="18" fill="#fff9ed" />
-        {[0,1,2,3].map(i => <circle key={i} cx={(x+2+(i%2)*2)*C} cy={(y+2+Math.floor(i/2)*2)*C} r="22" fill={palette[seat]} fillOpacity=".18" />)}
+        <rect x={(x+1.05)*C} y={(y+1.05)*C} width={3.9*C} height={3.9*C} rx="15" fill="#fff9ed" stroke="#ffffff" strokeWidth="3" />
+        {[0,1,2,3].map(i => <circle key={i} cx={(x+2+(i%2)*2)*C} cy={(y+2+Math.floor(i/2)*2)*C} r="23" fill={palette[seat]} fillOpacity=".2" stroke={palette[seat]} strokeOpacity=".32" strokeWidth="2" />)}
       </g>)}
       {PATH4.map(([x,y], i) => <g key={i}>
-        <rect x={x*C+1} y={y*C+1} width={C-2} height={C-2} fill={i % 13 === 0 ? palette[Math.floor(i/13)] : '#fffdf8'} stroke="#d6d1c8" strokeWidth="1.5" />
-        {isSafe(state,i) && i % 13 !== 0 && <text x={(x+.5)*C} y={(y+.65)*C} textAnchor="middle" fontSize="23" fill="#9b98a0">✦</text>}
+        <rect x={x*C+1} y={y*C+1} width={C-2} height={C-2} fill={i % 13 === 0 ? palette[Math.floor(i/13)] : '#fffaf1'} stroke="#d2cabd" strokeWidth="1.3" />
+        {isSafe(state,i) && i % 13 !== 0 && <path d={starPath((x+.5)*C,(y+.5)*C,13,6)} fill="#8f8790" />}
+        {i % 13 === 0 && <path d={starPath((x+.5)*C,(y+.5)*C,12,6)} fill="#fffaf1" opacity=".92" />}
       </g>)}
       {[0,1,2,3].map(seat => Array.from({length:5},(_,i) => {
         const [x,y] = home4(seat,52+i);
         return <rect key={`${seat}-${i}`} x={x*C+1} y={y*C+1} width={C-2} height={C-2} fill={palette[seat]} stroke="#f5f1e9" strokeWidth="1" />;
       }))}
       <path d="M240 240 L300 300 L240 360 Z" fill={palette[1]} /><path d="M240 240 L300 300 L360 240 Z" fill={palette[0]} /><path d="M360 240 L300 300 L360 360 Z" fill={palette[3]} /><path d="M240 360 L300 300 L360 360 Z" fill={palette[2]} />
-      <circle cx="300" cy="300" r="16" fill="#fff9ed" /><text x="300" y="306" textAnchor="middle" fontSize="16" fill="#8a67e8">★</text>
+      <circle cx="300" cy="300" r="16" fill="#fff9ed" /><path d={starPath(300,300,10,5)} fill="#7761b4" />
     </> : <>
       <circle cx="300" cy="300" r="264" fill="#18263c" stroke="#40516b" strokeWidth="2" />
       {Array.from({length:6},(_,seat) => {
@@ -74,7 +80,7 @@ export function LudoBoard({ state, onToken, activePlayerId, palette = COLORS }: 
       })}
       {Array.from({length:60},(_,i)=>{const [x,y]=ringPoint(i,235); return <g key={i}><circle cx={x} cy={y} r="12.5" fill={i%10===0?palette[i/10]:isSafe(state,i)?'#ded7f5':'#f8f5ee'} stroke="#9eabc0" strokeWidth="1" />{isSafe(state,i)&&i%10!==0&&<circle cx={x} cy={y} r="3" fill="#9984cb" />}</g>;})}
       {Array.from({length:6},(_,seat)=>Array.from({length:5},(_,i)=>{const a=(-90+seat*60)*Math.PI/180;const r=182-i*28;return <circle key={`${seat}-${i}`} cx={300+Math.cos(a)*r} cy={300+Math.sin(a)*r} r="13" fill={palette[seat]} stroke="#fff" strokeWidth="2"/>;}))}
-      <circle cx="300" cy="300" r="49" fill="#f9f5ec" /><text x="300" y="311" textAnchor="middle" fontSize="36" fill="#8a67e8">★</text>
+      <circle cx="300" cy="300" r="49" fill="#f9f5ec" /><path d={starPath(300,300,24,12)} fill="#7761b4" />
     </>}
     {state.players.flatMap(player => state.tokens[player.id].map((step,index) => {
       const [x,y] = tokenXY(player.seat,step,index);

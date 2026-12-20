@@ -22,7 +22,7 @@ const verification = new EmailVerification(devMailboxFile ? (email,code)=>mailer
 const emailEnabled = Boolean(devMailboxFile || (process.env.RESEND_API_KEY && process.env.RESEND_FROM));
 type Guest = { id: string; secret: string; name: string; verifiedEmail?: string; accountId?: string };
 type Member = { id: string; name: string; ready: boolean; bot?: boolean };
-type Room = { code: string; capacity: number; private: boolean; host: string; members: Member[]; state?: LudoState; matchId?: string; lastAction?: {id:string;version:number}; chat: { id: string; playerId?: string; name: string; text: string; time: number }[]; deadline?: number; timer?: NodeJS.Timeout; actions: Set<string> };
+type Room = { code: string; capacity: number; private: boolean; host: string; members: Member[]; state?: LudoState; matchId?: string; lastAction?: {id:string;version:number}; chat: { id: string; playerId?: string; name: string; text: string; time: number; recipients?: string[] }[]; deadline?: number; timer?: NodeJS.Timeout; actions: Set<string> };
 const rooms = new Map<string, Room>();
 const guests = new Map<string, Guest>();
 const sockets = new Map<string, WebSocket>();
@@ -80,7 +80,7 @@ const input = z.discriminatedUnion('type', [
   z.object({ type: z.literal('start') }),
   z.object({ type: z.literal('roll'), actionId: z.string().uuid(), version: z.number().int().nonnegative() }),
   z.object({ type: z.literal('move'), actionId: z.string().uuid(), version: z.number().int().nonnegative(), token: z.number().int().min(0).max(3) }),
-  z.object({ type: z.literal('chat'), text: z.string().trim().min(1).max(160) }),
+  z.object({ type: z.literal('chat'), text: z.string().trim().min(1).max(160), recipients: z.array(z.string().max(100)).max(5).optional() }),
   z.object({ type: z.literal('rename'), name: z.string().trim().min(1).max(24) }),
   z.object({ type: z.literal('leave') }),
   z.object({ type: z.literal('voiceJoin') }),
@@ -107,7 +107,7 @@ async function broadcast(room: Room) {
   }
   for (const m of room.members) if (!m.bot) {
     const socket=sockets.get(m.id);
-    if(socket) send(socket,{...payload,chat:room.chat.filter(message=>!hidden.has(message.id) && !blocked.get(m.id)?.has(message.playerId ?? ''))});
+    if(socket) send(socket,{...payload,chat:room.chat.filter(message=>!hidden.has(message.id) && !blocked.get(m.id)?.has(message.playerId ?? '') && (!message.recipients || message.playerId===m.id || message.recipients.includes(m.id)))});
   }
 }
 function publicCode(): string { let c: string; do { c = randomBytes(5).toString('hex').toUpperCase(); } while (rooms.has(c)); return c; }
@@ -275,8 +275,10 @@ wss.on('connection', (ws,req) => {
     }
     if (message.type === 'chat') {
       if (Date.now()-lastChat < 1500) { error(ws,'Please wait before sending another message'); return; }
+      const recipients=message.recipients ? [...new Set(message.recipients)] : undefined;
+      if(recipients && (!recipients.length || recipients.some(id=>id===guest.id || !room.members.some(member=>member.id===id && !member.bot)))) { error(ws,'Choose players in this match.'); return; }
       lastChat = Date.now();
-      room.chat.push({ id: randomUUID(), playerId:guest.id, name: guest.name, text: message.text, time: Date.now() });
+      room.chat.push({ id: randomUUID(), playerId:guest.id, name: guest.name, text: message.text, time: Date.now(), recipients });
       room.chat = room.chat.slice(-40); await broadcast(room); return;
     }
     if (message.type === 'roll' || message.type === 'move') {

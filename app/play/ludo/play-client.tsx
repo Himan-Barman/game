@@ -7,7 +7,7 @@ import { ArrowLeft, Wifi, WifiOff } from 'lucide-react';
 import { useRoomVoice } from '@/components/game/useRoomVoice';
 import { EmailDialog } from '@/components/game/EmailDialog';
 import { GameSetup } from '@/components/game/GameSetup';
-import { MatchView } from '@/components/game/MatchView';
+import { ArenaView } from '@/components/game/ArenaView';
 import { RoomLobby } from '@/components/game/RoomLobby';
 import { Brand } from '@/components/ui';
 import { chooseBotMove, createGame, move, roll, type Difficulty, type LudoState } from '@/lib/ludo';
@@ -31,7 +31,7 @@ export default function PlayClient() {
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState('');
   const [chatInput, setChatInput] = useState('');
-  const [chatOpen, setChatOpen] = useState(false);
+  const [panel, setPanel] = useState<'chat'|'voice'|'details'|null>(null);
   const [tick, setTick] = useState(Date.now());
   const socketRef = useRef<WebSocket | null>(null);
   const inviteJoined = useRef(false);
@@ -88,7 +88,7 @@ export default function PlayClient() {
         if (message.type === 'emailSent') { setEmailSent(true); setError(''); }
         if (message.type === 'emailVerified') { setVerifiedEmail(message.email); setError(''); }
         if (message.type === 'room') { setRoom(message as Room); rejoinCode.current = message.code; setError(''); }
-        if (message.type === 'left') { setRoom(null); rejoinCode.current = null; setError(''); setChatOpen(false); }
+        if (message.type === 'left') { setRoom(null); rejoinCode.current = null; setError(''); setPanel(null); }
         if (message.type === 'error') setError(message.message);
       };
       socket.onclose = event => {
@@ -144,17 +144,17 @@ export default function PlayClient() {
     if (online) send({ type: 'move', actionId: crypto.randomUUID(), version: state.version, token });
     else setGame(move(state, token));
   };
-  const sendChat = (text: string) => { if (text.trim()) { send({ type: 'chat', text: text.trim().slice(0, 160) }); setChatInput(''); } };
+  const sendChat = (text: string, recipients?:string[]) => { if (text.trim()) { send({ type: 'chat', text: text.trim().slice(0, 160), ...(recipients?{recipients}:{}) }); setChatInput(''); } };
   const newGame = () => setGame(null);
 
   return <div className="play-shell">
-    <header className="play-header"><div className="play-header__inner container"><Link href="/" className="play-header__back" aria-label="Back to home"><ArrowLeft size={19} /></Link><Brand compact /><div className="play-header__game"><span>Classic Ludo</span><small>{MODE_LABEL[mode]}</small></div><span className={`connection-pill ${connected ? 'is-online' : ''}`}>{online ? connected ? <><Wifi size={15} /> Connected</> : <><WifiOff size={15} /> Reconnecting</> : <><WifiOff size={15} /> Offline ready</>}</span>{online && connected && emailEnabled && <button className="email-trigger" onClick={() => { setEmailOpen(true); setEmailSent(false); setError(''); }}>{verifiedEmail ? 'Verified email' : 'Verify email'}</button>}</div></header>
+    {!state && <header className="play-header"><div className="play-header__inner container"><Link href="/" className="play-header__back" aria-label="Back to home"><ArrowLeft size={19} /></Link><Brand compact /><div className="play-header__game"><span>Classic Ludo</span><small>{MODE_LABEL[mode]}</small></div><span className={`connection-pill ${connected ? 'is-online' : ''}`}>{online ? connected ? <><Wifi size={15} /> Connected</> : <><WifiOff size={15} /> Reconnecting</> : <><WifiOff size={15} /> Offline ready</>}</span>{online && connected && emailEnabled && <button className="email-trigger" onClick={() => { setEmailOpen(true); setEmailSent(false); setError(''); }}>{verifiedEmail ? 'Verified email' : 'Verify email'}</button>}</div></header>}
     {emailOpen && online && <EmailDialog sent={emailSent} verified={verifiedEmail} error={error}
       onRequest={email => send({ type: 'emailRequest', email })}
       onConfirm={code => send({ type: 'emailConfirm', code })}
       onClose={() => setEmailOpen(false)} />}
     {!state && !room && <GameSetup mode={mode} count={count} difficulty={difficulty} name={name} roomCode={roomCode} connected={connected} guestReady={Boolean(guest)} error={error} onMode={next => { setMode(next); setError(''); }} onCount={setCount} onDifficulty={setDifficulty} onName={setName} onRoomCode={setRoomCode} onStartLocal={startLocal} onOnlineAction={() => send({ type: mode === 'online' ? 'find' : 'create', capacity: count })} onJoin={() => send({ type: 'join', code: roomCode })} />}
     {!state && room && <RoomLobby room={room} guestId={guest?.id} error={error} onReady={ready => send({ type: 'ready', value: ready })} onAddBot={() => send({ type: 'addBot' })} onStart={() => send({ type: 'start' })} onLeave={() => send({ type: 'leave' })} />}
-    {state && <MatchView voice={voice} state={state} room={room} mode={mode} playerId={playerId} tick={tick} error={error} chatInput={chatInput} chatOpen={chatOpen} onRoll={doRoll} onMove={doMove} onNew={newGame} onLeave={() => send({ type: 'leave' })} onChatInput={setChatInput} onChatSend={sendChat} onChatOpen={setChatOpen} />}
+    {state && <ArenaView voice={voice} state={state} room={room} mode={mode} playerId={playerId} tick={tick} error={error} chatInput={chatInput} panel={panel} onRoll={doRoll} onMove={doMove} onNew={newGame} onLeave={() => send({ type: 'leave' })} onChatInput={setChatInput} onChatSend={sendChat} onPanelChange={setPanel} />}
   </div>;
 }
