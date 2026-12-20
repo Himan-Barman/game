@@ -167,6 +167,7 @@ export function api(accounts: Accounts, origin: string, live: { rooms: () => unk
         const peerId=id.parse(url.searchParams.get('user'));
         if(peerId===user.id) throw new HttpError(400,'Choose another player.');
         const peer=(await db.query(`SELECT u.id,u.public_id,u.username,u.suspended,p.display_name,p.avatar,
+          EXISTS(SELECT 1 FROM blocks b WHERE b.owner=$1 AND b.target=u.id) AS blocked_by_me,
           EXISTS(SELECT 1 FROM blocks b WHERE (b.owner=$1 AND b.target=u.id) OR (b.owner=u.id AND b.target=$1)) AS blocked
           FROM users u JOIN profiles p ON p.user_id=u.id WHERE u.id=$2`,[user.id,peerId])).rows[0];
         if(!peer) throw new HttpError(404,'Player not found.');

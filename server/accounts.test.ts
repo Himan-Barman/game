@@ -225,9 +225,13 @@ describe('persistent account security',()=>{
     const list=await fetch(base+'direct-chats',{headers:{Cookie:`broplay_session=${second.session}`}});
     expect((await list.json()).conversations[0].preview).toBe('Want to play tonight?');
     const thread=await fetch(base+`direct-chats/thread?user=${a.id}`,{headers:{Cookie:`broplay_session=${second.session}`}});
-    expect((await thread.json()).messages[0].body).toBe('Want to play tonight?');
+    const threadData=await thread.json();
+    expect(threadData.messages[0].body).toBe('Want to play tonight?');
+    expect(threadData.peer.blocked_by_me).toBe(false);
     streamAbort.abort();
     await db.query('INSERT INTO blocks(owner,target) VALUES($1,$2)',[b.id,a.id]);
+    const blockedThread=await fetch(base+`direct-chats/thread?user=${a.id}`,{headers:{Cookie:`broplay_session=${second.session}`}});
+    expect((await blockedThread.json()).peer.blocked_by_me).toBe(true);
     const blocked=await fetch(base+'direct-chats/send',{method:'POST',headers:{Cookie:`broplay_session=${first.session}`,Origin:'http://localhost:3000','X-Broplay-Request':'1','Content-Type':'application/json'},body:JSON.stringify({to:b.id,text:'Blocked message'})});
     expect(blocked.status).toBe(403);
   });
