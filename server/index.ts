@@ -5,7 +5,7 @@ import { dirname } from 'node:path';
 import { WebSocketServer, WebSocket } from 'ws';
 import { z } from 'zod';
 import { chooseBotMove, createGame, legalMoves, move, restoreLudoState, roll, type LudoState } from '../lib/ludo';
-import { BOT_ACTION_MS, PLAYER_ACTION_MS } from '../lib/game-types';
+import { BOT_ACTION_MS, PLAYER_ACTION_MS, type VoiceControl, type VoiceLink } from '../lib/game-types';
 
 import { openDatabase, migrate } from './database';
 import { Accounts, resendMailer, type Mailer } from './accounts';
@@ -27,15 +27,19 @@ type Room = { code: string; capacity: number; private: boolean; host: string; me
 const rooms = new Map<string, Room>();
 const guests = new Map<string, Guest>();
 const sockets = new Map<string, WebSocket>();
-const voiceAudience = new Map<string, Set<string>>();
-function voiceAllowed(from: string, to: string) {
-  return voiceAudience.get(from)?.has(to) && voiceAudience.get(to)?.has(from);
+const voiceAudience = new Map<string, Record<VoiceControl, Set<string>>>();
+function audioAllowed(from: string, to: string) {
+  return Boolean(voiceAudience.get(from)?.microphone.has(to) && voiceAudience.get(to)?.speaker.has(from));
 }
 function voicePeers(room: Room) {
   const humans = room.members.filter(member => !member.bot);
   for (const { id } of humans) {
     const socket = sockets.get(id);
-    if (socket) send(socket, { type: 'voicePeers', ids: humans.filter(peer => voiceAllowed(id, peer.id)).map(peer => peer.id) });
+    if (!socket) continue;
+    const links: VoiceLink[] = humans.filter(peer => peer.id !== id).map(peer => ({
+      id: peer.id, sendAudio: audioAllowed(id, peer.id), receiveAudio: audioAllowed(peer.id, id),
+    })).filter(link => link.sendAudio || link.receiveAudio);
+    send(socket, { type: 'voicePeers', links });
   }
 }
 const socketGuests = new WeakMap<WebSocket, Guest>();
@@ -91,7 +95,7 @@ const input = z.discriminatedUnion('type', [
   z.object({ type: z.literal('chat'), text: z.string().trim().min(1).max(160), recipients: z.array(z.string().max(100)).max(5).optional() }),
   z.object({ type: z.literal('rename'), name: z.string().trim().min(1).max(24) }),
   z.object({ type: z.literal('leave') }),
-  z.object({ type: z.literal('voiceJoin'), recipients: z.array(z.string().max(100)).max(5) }),
+  z.object({ type: z.literal('voiceJoin'), microphone: z.array(z.string().max(100)).max(5), speaker: z.array(z.string().max(100)).max(5) }),
   z.object({ type: z.literal('voiceLeave') }),
   z.object({ type: z.literal('voiceSignal'),to:z.string().max(100),signal:z.object({
     description:z.object({type:z.enum(['offer','answer']),sdp:z.string().max(12000)}).optional(),
@@ -266,13 +270,17 @@ wss.on('connection', (ws,req) => {
     if (message.type === 'voiceJoin') {
       if (!room.state) return;
       const eligible = new Set(room.members.filter(player => !player.bot && player.id !== guest.id).map(player => player.id));
-      voiceAudience.set(guest.id, new Set(message.recipients.filter(id => eligible.has(id))));
+      voiceAudience.set(guest.id, {
+        microphone: new Set(message.microphone.filter(id => eligible.has(id))),
+        speaker: new Set(message.speaker.filter(id => eligible.has(id))),
+      });
       voicePeers(room);
       return;
     }
     if (message.type === 'voiceLeave') { voiceAudience.delete(guest.id); voicePeers(room); return; }
     if(message.type==='voiceSignal') {
-      if(!voiceAllowed(guest.id, message.to) || !room.members.some(member=>member.id===message.to)) return;
+      if (!room.members.some(member => member.id === message.to)) return;
+      if (!audioAllowed(guest.id, message.to) && !audioAllowed(message.to, guest.id)) return;
       const target=sockets.get(message.to);if(target)send(target,{type:'voiceSignal',from:guest.id,signal:message.signal});return;
     }
     if (message.type === 'leave') {

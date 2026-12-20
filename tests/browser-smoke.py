@@ -177,20 +177,22 @@ with sync_playwright() as p:
     assert state_a['lastRoll']['value'] in range(1,7)
     for page in pages:
         page.get_by_role('button',name='Close panel').click()
-        page.get_by_role('button',name='Open voice controls').click()
+    a.get_by_role('button',name='Microphone controls',exact=True).click()
+    b.get_by_role('button',name='Speaker controls',exact=True).click()
+    for page in pages:
         expect(page.locator('.arena-voice__player button[data-enabled="false"]')).to_have_count(2)
-    a.get_by_role('button',name='Unmute Player 2',exact=True).click()
+    a.get_by_role('button',name='Speak to Player 2',exact=True).click()
     expect(a.get_by_text('Waiting for player',exact=True)).to_be_visible()
-    b.get_by_role('button',name='Unmute Player 1',exact=True).click()
+    b.get_by_role('button',name='Hear Player 1',exact=True).click()
     for page in pages:
         expect(page.locator('.arena-voice__panel').get_by_text('Connected',exact=True)).to_be_visible(timeout=20000)
-    a.get_by_role('button',name='Mute Player 2',exact=True).click()
-    expect(a.get_by_role('button',name='Unmute Player 2',exact=True)).to_be_visible()
+    a.get_by_role('button',name='Stop speaking to Player 2',exact=True).click()
+    expect(a.get_by_role('button',name='Speak to Player 2',exact=True)).to_be_visible()
     expect(b.get_by_text('Waiting for player',exact=True)).to_be_visible()
     b.reload()
     b.wait_for_selector('.board-stage')
-    b.get_by_role('button',name='Open voice controls').click()
-    expect(b.get_by_role('button',name='Unmute Player 1',exact=True)).to_be_visible()
+    b.get_by_role('button',name='Speaker controls',exact=True).click()
+    expect(b.get_by_role('button',name='Hear Player 1',exact=True)).to_be_visible()
     assert [frame for frame in frames[1] if frame.get('type')=='welcome'][-1]['name']=='Player 2'
     expect(a.locator('.arena-footer').get_by_role('button',name='Leave match')).to_have_count(0)
     a.keyboard.press('Escape')
@@ -251,4 +253,4 @@ with sync_playwright() as p:
     expect(a.locator('.account-top__brand')).to_contain_text('@qa_'+suffix+'_1')
     assert not errors,errors
     browser.close()
-    print(json.dumps({'passed':True,'checks':['verified registration and welcome email','profile details and avatar','player ID friend search','live friend presence','direct chat between accounts','six-digit private room joined from Home','HttpOnly sessions','independent clients','public, private and multi-recipient room chat','authoritative dice in the player card','highlighted pieces and square-by-square movement','mutual voice opt-in','per-player mute','reconnect','match-wide exit','password change','desktop and mobile overflow'],'consoleErrors':errors}))
+    print(json.dumps({'passed':True,'checks':['verified registration and welcome email','profile details and avatar','player ID friend search','live friend presence','direct chat between accounts','six-digit private room joined from Home','HttpOnly sessions','independent clients','public, private and multi-recipient room chat','authoritative dice in the player card','highlighted pieces and square-by-square movement','independent microphone and speaker opt-in','per-player mute','reconnect','match-wide exit','password change','desktop and mobile overflow'],'consoleErrors':errors}))

@@ -31,7 +31,7 @@ export default function PlayClient() {
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState('');
   const [chatInput, setChatInput] = useState('');
-  const [panel, setPanel] = useState<'chat'|'voice'|'details'|null>(null);
+  const [panel, setPanel] = useState<'chat'|'microphone'|'speaker'|'details'|null>(null);
   const [tick, setTick] = useState(Date.now());
   const [localDeadline, setLocalDeadline] = useState<number | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
@@ -70,7 +70,7 @@ export default function PlayClient() {
       socket.onmessage = event => {
         let message: Record<string, any>;
         try { message = JSON.parse(event.data); } catch { return; }
-        if(message.type==='voicePeers') void voiceRef.current.receive({ type: 'voicePeers', ids: message.ids });
+        if(message.type==='voicePeers' && Array.isArray(message.links)) void voiceRef.current.receive({ type: 'voicePeers', links: message.links });
         if(message.type==='voiceSignal') void voiceRef.current.receive({ type: 'voiceSignal', from: message.from, signal: message.signal });
         if (message.type === 'welcome') {
           const identity: Guest = { id: message.id, secret: message.secret, name: message.name };

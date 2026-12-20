@@ -397,6 +397,7 @@
 .arena-voice__player button[data-enabled=true] { color:var(--color-ink); background:var(--color-cream); }
 .arena-voice__player button:disabled { opacity:.55; }
 .arena-voice__panel p { margin:6px 3px 2px; }
+.arena-voice__panel .arena-voice__hint { margin:0 3px 8px; }
 .arena-voice__panel .arena-voice__error { color:var(--color-danger); }
 .arena-toolbar__turn { font-variant-numeric:tabular-nums; }
 .arena-leave-dialog { width:min(380px, calc(100vw - 28px)); margin:auto; padding:22px; border:1px solid var(--color-border-strong); border-radius:var(--radius-md); background:var(--color-surface); color:var(--color-text); }

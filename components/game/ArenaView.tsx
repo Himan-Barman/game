@@ -13,7 +13,7 @@ import type { RoomVoice } from './useRoomVoice';
 import { COLORS, finishStep, type LudoState, type Player } from '@/lib/ludo';
 import { PLAYER_ACTION_MS, type Mode, type Room } from '@/lib/game-types';
 
-type Panel='chat'|'voice'|'details'|null;
+type Panel='chat'|'microphone'|'speaker'|'details'|null;
 
 function PlayerSeat({player,state,active,canRoll,isYou,diceRoll,showDice,onRoll}:{player:Player;state:LudoState;active:boolean;canRoll:boolean;isYou:boolean;diceRoll:DiceRollVisual|null;showDice:boolean;onRoll:()=>void}) {
   const place=state.rankings.indexOf(player.id);
@@ -56,7 +56,8 @@ export function ArenaView({voice,state,room,mode,playerId,deadline,tick,error,ch
         {clock && <Clock3 size={14}/>} {state.phase==='finished'?'Match complete':clock??`${current.name}'s turn`}
       </span>
       <div className="arena-toolbar__actions">{room ? <>
-        <VoicePanel voice={voice} room={room} playerId={playerId} open={panel==='voice'} onOpenChange={open=>onPanelChange(open ? 'voice' : null)}/>
+        <VoicePanel voice={voice} room={room} playerId={playerId} control="microphone" open={panel==='microphone'} onOpenChange={open=>onPanelChange(open ? 'microphone' : null)}/>
+        <VoicePanel voice={voice} room={room} playerId={playerId} control="speaker" open={panel==='speaker'} onOpenChange={open=>onPanelChange(open ? 'speaker' : null)}/>
         <button type="button" onClick={()=>onPanelChange(panel==='chat'?null:'chat')} aria-label="Open match chat" aria-pressed={panel==='chat'}><MessageCircle size={19}/></button>
       </> : <button type="button" onClick={()=>onPanelChange('details')} aria-label="Open match details" aria-pressed={panel==='details'}><Users size={19}/></button>}</div>
     </header>

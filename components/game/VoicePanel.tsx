@@ -1,20 +1,27 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { Volume2, VolumeX } from 'lucide-react';
+import { Mic, MicOff, Volume2, VolumeX } from 'lucide-react';
 import type { RoomVoice } from './useRoomVoice';
-import type { Room } from '@/lib/game-types';
+import type { Room, VoiceControl } from '@/lib/game-types';
 
-export function VoicePanel({ voice, room, playerId, open, onOpenChange }: {
+export function VoicePanel({ voice, room, playerId, control, open, onOpenChange }: {
   voice: RoomVoice;
   room: Room;
   playerId?: string;
+  control: VoiceControl;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const players = room.members.filter(member => member.id !== playerId && !member.bot);
+  const isMicrophone = control === 'microphone';
+  const label = isMicrophone ? 'Microphone' : 'Speaker';
+  const On = isMicrophone ? Mic : Volume2;
+  const Off = isMicrophone ? MicOff : VolumeX;
+  const selected = voice.audience[control];
+  const panelId = `arena-${control}-players`;
 
   useEffect(() => {
     if (!open) return;
@@ -35,24 +42,28 @@ export function VoicePanel({ voice, room, playerId, open, onOpenChange }: {
   }, [open, onOpenChange]);
 
   return <div ref={anchor} className="arena-voice">
-    <button ref={trigger} type="button" onClick={() => onOpenChange(!open)} aria-label="Open voice controls"
-      aria-expanded={open} aria-controls="arena-voice-players">
-      {voice.selected.length ? <Volume2 size={19}/> : <VolumeX size={19}/>}
+    <button ref={trigger} type="button" onClick={() => onOpenChange(!open)} aria-label={`${label} controls`}
+      aria-expanded={open} aria-controls={panelId}>
+      {selected.length ? <On size={19}/> : <Off size={19}/>}
     </button>
-    {open && <section className="arena-voice__panel" id="arena-voice-players" aria-label="Voice players">
-      <h2>Voice</h2>
+    {open && <section className="arena-voice__panel" id={panelId} aria-label={`${label} players`}>
+      <h2>{label}</h2>
+      <p className="arena-voice__hint">{isMicrophone ? 'Choose who can hear you.' : 'Choose who you can hear.'}</p>
       {players.length ? players.map(player => {
-        const enabled = voice.selected.includes(player.id);
-        const status = !player.connected ? 'Offline' : !enabled ? 'Muted' : voice.connected.includes(player.id) ? 'Connected' : 'Waiting for player';
+        const enabled = selected.includes(player.id);
+        const link = voice.links.find(entry => entry.id === player.id);
+        const active = voice.connected.includes(player.id) && (isMicrophone ? link?.sendAudio : link?.receiveAudio);
+        const status = !player.connected ? 'Offline' : !enabled ? 'Muted' : active ? 'Connected' : 'Waiting for player';
         return <div className="arena-voice__player" key={player.id}>
           <div><strong>{player.name}</strong><small>{status}</small></div>
-          <button type="button" onClick={() => void voice.toggle(player.id)} disabled={voice.busy || (!player.connected && !enabled)}
-            aria-label={(enabled ? 'Mute ' : 'Unmute ') + player.name} data-enabled={enabled}>
-            {enabled ? <Volume2 size={18}/> : <VolumeX size={18}/>}
+          <button type="button" onClick={() => void voice.toggle(control, player.id)} disabled={Boolean(voice.busy) || (!player.connected && !enabled)}
+            aria-label={isMicrophone ? `${enabled ? 'Stop speaking' : 'Speak'} to ${player.name}` : `${enabled ? 'Mute' : 'Hear'} ${player.name}`}
+            aria-pressed={enabled} data-enabled={enabled}>
+            {enabled ? <On size={18}/> : <Off size={18}/>}
           </button>
         </div>;
       }) : <p>No other players in voice range.</p>}
-      {voice.busy && <p role="status">Connecting microphone…</p>}
+      {voice.busy === control && <p role="status">{isMicrophone ? 'Connecting microphone…' : 'Connecting speaker…'}</p>}
       {voice.error && <p className="arena-voice__error" role="alert">{voice.error}</p>}
     </section>}
   </div>;
