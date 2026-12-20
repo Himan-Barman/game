@@ -5,7 +5,8 @@ import { dirname } from 'node:path';
 import { WebSocketServer, WebSocket } from 'ws';
 import { z } from 'zod';
 import { chooseBotMove, createGame, legalMoves, move, restoreLudoState, roll, type LudoState } from '../lib/ludo';
-import { BOT_ACTION_MS, PLAYER_ACTION_MS, type VoiceControl, type VoiceLink } from '../lib/game-types';
+import { turnActionDelay } from '../lib/ludo-timing';
+import { type VoiceControl, type VoiceLink } from '../lib/game-types';
 
 import { openDatabase, migrate } from './database';
 import { Accounts, resendMailer, type Mailer } from './accounts';
@@ -133,13 +134,13 @@ async function privateCode(): Promise<string> {
   }
   throw new Error('Could not reserve a room code.');
 }
-async function schedule(room: Room) {
+async function schedule(room: Room, previous?: LudoState) {
   if (room.timer) clearTimeout(room.timer);
   const state = room.state;
   if (!state || state.phase === 'finished') { room.deadline = undefined; await broadcast(room); return; }
   const current = state.players[state.turn];
   const isBot = Boolean(current.bot);
-  const actionTime = isBot ? BOT_ACTION_MS : PLAYER_ACTION_MS;
+  const actionTime = turnActionDelay(state, previous);
   room.deadline = Date.now() + actionTime;
   await broadcast(room);
   room.timer = setTimeout(() => enqueue(async () => {
@@ -148,7 +149,7 @@ async function schedule(room: Room) {
       if (room.state.phase === 'roll') room.state = roll(room.state, randomInt(1,7));
       else if (room.state.phase === 'move') room.state = move(room.state, isBot ? chooseBotMove(room.state, current.bot!) : legalMoves(room.state)[0]);
     } catch (e) { console.error('Turn timer failed', e);return; }
-    await schedule(room);
+    await schedule(room, state);
   }), Math.max(0, room.deadline - Date.now()));
 }
 async function start(room: Room) {
@@ -339,7 +340,7 @@ wss.on('connection', (ws,req) => {
         room.actions.add(message.actionId);
         room.lastAction={id:message.actionId,version:room.state.version};
       } catch(e) { error(ws,e instanceof Error?e.message:'Invalid action');return; }
-      await schedule(room);
+      await schedule(room, state);
       send(ws,{type:'ack',actionId:message.actionId,version:room.state.version});
     }
     });

@@ -12,16 +12,18 @@ import { VoicePanel } from './VoicePanel';
 import type { RoomVoice } from './useRoomVoice';
 import { COLORS, finishStep, type LudoState, type Player } from '@/lib/ludo';
 import { PLAYER_ACTION_MS, type Mode, type Room } from '@/lib/game-types';
+import { boardRotation, seatSlots, singleLegalMove } from '@/lib/ludo-presentation';
+import { unlockGameAudio } from '@/lib/game-audio';
 
 type Panel='chat'|'microphone'|'speaker'|'details'|null;
 
-function PlayerSeat({player,state,active,canRoll,isYou,diceRoll,showDice,onRoll}:{player:Player;state:LudoState;active:boolean;canRoll:boolean;isYou:boolean;diceRoll:DiceRollVisual|null;showDice:boolean;onRoll:()=>void}) {
+function PlayerSeat({player,state,active,canRoll,isYou,diceRoll,showDice,onRoll,slot}:{player:Player;state:LudoState;active:boolean;canRoll:boolean;isYou:boolean;diceRoll:DiceRollVisual|null;showDice:boolean;onRoll:()=>void;slot:number}) {
   const place=state.rankings.indexOf(player.id);
   const status=place>=0?`Finished #${place+1}`:player.resigned?'Left match':active?isYou?'Your turn':player.bot?'Computer is playing':'Their turn':player.bot?'Computer':'Waiting';
   const lastValue = state.lastRoll?.playerId === player.id ? state.lastRoll.value : 1;
   const value = diceRoll?.result ?? (active && state.dice ? state.dice : lastValue);
-  const cube = <Die3D key={diceRoll?.result === null ? 'pending' : 'die'} value={value} rolling={diceRoll?.rolling}/>;
-  return <div className={`arena-seat ${active?'is-active':''}`} style={{'--seat-color':COLORS[player.seat]} as React.CSSProperties}>
+  const cube = <Die3D key={diceRoll?.result === null ? 'pending' : 'die'} value={value} rolling={diceRoll?.rolling} flatAtRest/>;
+  return <div className={`arena-seat ${active?'is-active':''} ${isYou?'is-you':''}`} data-player-id={player.id} style={{'--seat-color':COLORS[player.seat],gridColumn:slot+1} as React.CSSProperties}>
     <PlayerAvatar name={player.name} color={COLORS[player.seat]} size="sm"/>
     <span className="arena-seat__identity"><strong>{player.name}</strong><small>{status}</small></span>
     {showDice && <div className="arena-seat__dice" data-roll={diceRoll?.result === null ? 'pending' : diceRoll?.rolling ? 'rolling' : 'resting'}>
@@ -41,14 +43,15 @@ export function ArenaView({voice,state,room,mode,playerId,deadline,tick,error,ch
     : null;
   const clock = seconds === null ? null : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   const {visual:diceRoll,roll:animateRoll,busy:diceBusy}=useDiceRollAnimation(state.lastRoll,current.id,onRoll,error);
-  const {positions,moving}=useTokenAnimation(state.tokens);
+  const {positions,moving,returning,duration}=useTokenAnimation(state.tokens,diceBusy);
   const busy = diceBusy || moving;
-  const split=Math.ceil(state.players.length/2);
-  const upper = state.board === 4 ? [0,3].flatMap(seat => state.players.filter(player => player.seat === seat)) : state.players.slice(0,split);
-  const lower = state.board === 4 ? [1,2].flatMap(seat => state.players.filter(player => player.seat === seat)) : state.players.slice(split);
   const local=mode==='local'||mode==='computer';
-  const seat=(player:Player)=><PlayerSeat key={player.id} player={player} state={state} active={state.phase!=='finished'&&current.id===player.id} canRoll={!busy&&canAct&&state.phase==='roll'&&current.id===player.id} isYou={player.id===playerId} diceRoll={diceRoll?.playerId===player.id?diceRoll:null} showDice={diceRoll?diceRoll.playerId===player.id:state.phase!=='finished'&&current.id===player.id} onRoll={animateRoll}/>;
-  return <main className="play-arena">
+  const viewer = state.players.find(player=>player.id===(local?state.players[0].id:playerId)) ?? state.players[0];
+  const rotation = boardRotation(state.board, viewer.seat);
+  const {upper,lower} = seatSlots(state,viewer.seat);
+  const automatic = singleLegalMove(state) !== null;
+  const seat=(player:Player|undefined,slot:number)=>player?<PlayerSeat key={player.id} player={player} slot={slot} state={state} active={state.phase!=='finished'&&current.id===player.id} canRoll={!busy&&canAct&&state.phase==='roll'&&current.id===player.id} isYou={player.id===viewer.id} diceRoll={diceRoll?.playerId===player.id?diceRoll:null} showDice={diceRoll?diceRoll.playerId===player.id:state.phase!=='finished'&&current.id===player.id} onRoll={animateRoll}/>:null;
+  return <main className="play-arena" onPointerDown={unlockGameAudio} onKeyDown={unlockGameAudio}>
     <header className="arena-toolbar">
       <button className="arena-toolbar__back" onClick={() => leaveDialog.current?.showModal()} aria-label="Leave match"><DoorOpen size={19}/></button>
       <div className="arena-toolbar__title"><strong>CLASSIC LUDO</strong><small>{room?`ROOM ${room.code}`:mode==='computer'?'VS COMPUTER':'PASS & PLAY'}</small></div>
@@ -61,10 +64,10 @@ export function ArenaView({voice,state,room,mode,playerId,deadline,tick,error,ch
         <button type="button" onClick={()=>onPanelChange(panel==='chat'?null:'chat')} aria-label="Open match chat" aria-pressed={panel==='chat'}><MessageCircle size={19}/></button>
       </> : <button type="button" onClick={()=>onPanelChange('details')} aria-label="Open match details" aria-pressed={panel==='details'}><Users size={19}/></button>}</div>
     </header>
-    <div className="arena-table"><div className="arena-seats arena-seats--top" style={{'--seat-count':upper.length} as React.CSSProperties}>{upper.map(seat)}</div>
-      <div className="board-stage"><div className="board-stage__board"><LudoBoard state={state} positions={positions} activePlayerId={busy?undefined:playerId} onToken={onMove}/></div>{state.phase==='finished'&&!moving&&<div className="match-results"><div className="match-results__card"><Trophy size={28}/><h2>Good game.</h2>{state.rankings.map((id,index)=><span key={id}>{index+1}. {state.players.find(player=>player.id===id)?.name}</span>)}</div></div>}</div>
-      <div className="arena-seats arena-seats--bottom" style={{'--seat-count':lower.length} as React.CSSProperties}>{lower.map(seat)}</div></div>
-    <footer className="arena-footer"><span className="arena-footer__event" aria-live="polite">{state.phase==='move'&&canAct&&!busy?`${state.event} Select a highlighted piece.`:state.event}</span>{error&&<span className="arena-footer__error" role="alert">{error}</span>}{state.phase==='finished'&&local&&!moving&&<button className="arena-footer__again" onClick={onNew}><RotateCcw size={15}/> Play again</button>}</footer>
+    <div className="arena-table"><div className="arena-seats arena-seats--top" data-seat-count={upper.length} style={{'--seat-count':upper.length} as React.CSSProperties}>{upper.map(seat)}</div>
+      <div className="board-stage"><div className="board-stage__board"><LudoBoard state={state} positions={positions} rotation={rotation} returning={returning} stepDuration={duration} activePlayerId={busy?undefined:playerId} onToken={onMove}/></div>{state.phase==='finished'&&!moving&&<div className="match-results"><div className="match-results__card"><Trophy size={28}/><h2>Good game.</h2>{state.rankings.map((id,index)=><span key={id}>{index+1}. {state.players.find(player=>player.id===id)?.name}</span>)}</div></div>}</div>
+      <div className="arena-seats arena-seats--bottom" data-seat-count={lower.length} style={{'--seat-count':lower.length} as React.CSSProperties}>{lower.map(seat)}</div></div>
+    <footer className="arena-footer"><span className="arena-footer__event" aria-live="polite">{returning.length?'Captured — heading back to base.':state.phase==='move'&&canAct&&!busy?`${state.event} ${automatic?'Moving your only playable piece…':'Tap a highlighted piece.'}`:state.event}</span>{error&&<span className="arena-footer__error" role="alert">{error}</span>}{state.phase==='finished'&&local&&!moving&&<button className="arena-footer__again" onClick={onNew}><RotateCcw size={15}/> Play again</button>}</footer>
     <dialog ref={leaveDialog} className="arena-leave-dialog" aria-labelledby="arena-leave-title" aria-describedby="arena-leave-description">
       <h2 id="arena-leave-title">Leave this match?</h2>
       <p id="arena-leave-description">{room ? 'Everyone in this match will return to Home.' : 'You’ll return to Home.'}</p>

@@ -2,16 +2,14 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { LudoState } from '@/lib/ludo';
-import { diceImpact, unlockGameAudio } from '@/lib/game-audio';
+import { diceImpact, diceRollSound, unlockGameAudio } from '@/lib/game-audio';
+import { DICE_TUMBLE_MS, DICE_HOLD_MS } from '@/lib/ludo-presentation';
 
 export type DiceRollVisual = {
   playerId: string;
   result: number | null;
   rolling: boolean;
 };
-
-const TUMBLE_MS = 650;
-const RESULT_HOLD_MS = 420;
 
 export function useDiceRollAnimation(lastRoll: LudoState['lastRoll'], currentId: string, onRoll: () => void, error: string) {
   const [visual, setVisual] = useState<DiceRollVisual | null>(null);
@@ -33,9 +31,14 @@ export function useDiceRollAnimation(lastRoll: LudoState['lastRoll'], currentId:
     timer.current = window.setTimeout(() => {
       diceImpact(.65);
       setVisual({ playerId, result: lastRoll.value, rolling: false });
-      timer.current = window.setTimeout(() => setVisual(null), RESULT_HOLD_MS);
-    }, reduceMotion ? 0 : TUMBLE_MS);
+      timer.current = window.setTimeout(() => setVisual(null), DICE_HOLD_MS);
+    }, reduceMotion ? 0 : DICE_TUMBLE_MS);
   }, [lastRoll, currentId]);
+
+  useEffect(() => {
+    if (!visual?.rolling) return;
+    return diceRollSound(DICE_TUMBLE_MS);
+  }, [visual?.playerId, visual?.rolling, visual?.result]);
 
   useEffect(() => {
     if (!error || pendingPlayer.current === null) return;

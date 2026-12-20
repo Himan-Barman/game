@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomInt } from 'node:crypto';
 import WebSocket from 'ws';
+import { legalMoves, move as applyMove, type LudoState } from '../lib/ludo';
+import { AUTO_MOVE_MS } from '../lib/ludo-presentation';
 
 const port=randomInt(31000,45000);
 const endpoint=`ws://127.0.0.1:${port}`;
@@ -32,6 +34,33 @@ beforeAll(async()=>{
 afterAll(()=>{for(const ws of clients)ws.close();server?.kill();});
 
 describe('authoritative room server',()=>{
+  it('automatically moves a single legal piece and synchronizes both clients', async () => {
+    const players = [await connect('Auto Ada'), await connect('Auto Ben')];
+    const started = players.map(player => waitMessage(player.ws, data => data.type === 'room' && data.state));
+    players.forEach(player => send(player.ws, { type:'find', capacity:2 }));
+    let state: LudoState = (await Promise.all(started))[0].state;
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const actor = players.find(player => player.guest.id === state.players[state.turn].id)!;
+      const choices = legalMoves(state);
+      if (choices.length === 1) {
+        const expected = applyMove(state, choices[0]);
+        const automatic = players.map(player => waitMessage(player.ws, data => data.type === 'room' && data.state?.version > state.version));
+        const views = await Promise.all(automatic);
+        expect(views[0].state.tokens).toEqual(expected.tokens);
+        expect(views[1].state).toEqual(views[0].state);
+        const left = players.map(player => waitMessage(player.ws, data => data.type === 'left'));
+        send(actor.ws, { type:'leave' });
+        await Promise.all(left);
+        return;
+      }
+      const updated = waitMessage(players[0].ws, data => data.type === 'room' && data.state?.version > state.version);
+      send(actor.ws, { type: state.phase === 'roll' ? 'roll' : 'move', token:choices[0], actionId:crypto.randomUUID(), version:state.version });
+      const room = await updated;
+      state = room.state;
+      if (legalMoves(state).length === 1) expect(room.deadline - Date.now()).toBeLessThanOrEqual(AUTO_MOVE_MS);
+    }
+    throw new Error('No single-piece roll was reached');
+  });
   for(const count of [2,3,4,6]) it(`matches ${count} independent clients into one public game`,async()=>{
     const players=[];
     for(let index=0;index<count;index++) players.push(await connect(`Public ${count}-${index}`));

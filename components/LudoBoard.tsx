@@ -2,8 +2,9 @@
 
 import { AnimatedToken } from './game/AnimatedToken';
 import { COLORS, FIRST_HOME_STEP4, START4, finishStep, globalSquare, homeCell4, isSafe, legalMoves, PATH4, type LudoState, type Seat } from '@/lib/ludo';
+import { rotateBoardPoint, tokenKey, TOKEN_STEP_MS } from '@/lib/ludo-presentation';
 
-type Props = { state: LudoState; positions?: LudoState['tokens']; onToken?: (index: number) => void; activePlayerId?: string; palette?: readonly string[] };
+type Props = { state: LudoState; positions?: LudoState['tokens']; onToken?: (index: number) => void; activePlayerId?: string; palette?: readonly string[]; rotation?: number; returning?: string[]; stepDuration?: number };
 const C = 40;
 const baseOrigins: [number, number][] = [[0,0],[0,9],[9,9],[9,0]];
 const ringPoint = (n: number, radius: number): [number, number] => {
@@ -16,7 +17,7 @@ const starPath=(cx:number,cy:number,outer:number,inner:number)=>Array.from({leng
   return `${i?'L':'M'}${cx+Math.cos(angle)*radius} ${cy+Math.sin(angle)*radius}`;
 }).join(' ')+' Z';
 
-export function LudoBoard({ state, positions = state.tokens, onToken, activePlayerId, palette = COLORS }: Props) {
+export function LudoBoard({ state, positions = state.tokens, onToken, activePlayerId, palette = COLORS, rotation = 0, returning = [], stepDuration = TOKEN_STEP_MS }: Props) {
   const valid = activePlayerId === state.players[state.turn]?.id ? legalMoves(state) : [];
   const finish = finishStep(state);
   const tokenXY = (seat: Seat, step: number, index: number): [number, number] => {
@@ -47,7 +48,7 @@ export function LudoBoard({ state, positions = state.tokens, onToken, activePlay
     return [300 + Math.cos(angle) * (210 - lane * 28), 300 + Math.sin(angle) * (210 - lane * 28)];
   };
   const tokens = state.players.flatMap(player => positions[player.id].map((step, index) => {
-    const [x, y] = tokenXY(player.seat, step, index);
+    const [x, y] = rotateBoardPoint(...tokenXY(player.seat, step, index), rotation);
     return { player, step, index, x, y, legal: player.id === activePlayerId && valid.includes(index) };
   }));
   const stacks = new Map<string, typeof tokens>();
@@ -77,7 +78,7 @@ export function LudoBoard({ state, positions = state.tokens, onToken, activePlay
 
   return <svg className="ludo-board" viewBox="0 0 600 600" role={onToken ? 'group' : 'img'} aria-label={`${state.board === 4 ? 'Four' : 'Six'} seat Ludo board`}>
     <rect x="0" y="0" width="600" height="600" rx="22" fill="#111b2e" />
-    {state.board === 4 ? <>
+    <g transform={`rotate(${rotation} 300 300)`}>{state.board === 4 ? <>
       <rect x="1" y="1" width="598" height="598" rx="20" fill="#e9e3d8" stroke="#fff9ef" strokeWidth="2" />
       {baseOrigins.map(([x,y], seat) => <g key={seat}>
         <rect x={x*C+3} y={y*C+3} width={6*C-6} height={6*C-6} rx="16" fill={palette[seat]} />
@@ -115,10 +116,10 @@ export function LudoBoard({ state, positions = state.tokens, onToken, activePlay
       {Array.from({length:60},(_,i)=>{const [x,y]=ringPoint(i,235); return <g key={i}><circle cx={x} cy={y} r="12.5" fill={i%10===0?palette[i/10]:isSafe(state,i)?'#ded7f5':'#f8f5ee'} stroke="#9eabc0" strokeWidth="1" />{isSafe(state,i)&&i%10!==0&&<circle cx={x} cy={y} r="3" fill="#9984cb" />}</g>;})}
       {Array.from({length:6},(_,seat)=>Array.from({length:5},(_,i)=>{const a=(-90+seat*60)*Math.PI/180;const r=182-i*28;return <circle key={`${seat}-${i}`} cx={300+Math.cos(a)*r} cy={300+Math.sin(a)*r} r="13" fill={palette[seat]} stroke="#fff" strokeWidth="2"/>;}))}
       <circle cx="300" cy="300" r="49" fill="#f9f5ec" /><path d={starPath(300,300,24,12)} fill="#7761b4" />
-    </>}
+    </>}</g>
     {pawns.map(({ player, index, x, y, step, scale, legal }) =>
       <AnimatedToken key={`${player.id}-${index}`} x={x} y={y} step={step} finish={finish} scale={scale}
-        color={palette[player.seat]} index={index} name={player.name} legal={legal} onMove={()=>onToken?.(index)}/>
+        color={palette[player.seat]} index={index} name={player.name} playerId={player.id} returning={returning.includes(tokenKey(player.id,index))} duration={stepDuration} legal={legal} onMove={()=>onToken?.(index)}/>
     )}
   </svg>;
 }

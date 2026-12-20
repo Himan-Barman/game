@@ -11,7 +11,9 @@ import { ArenaView } from '@/components/game/ArenaView';
 import { RoomLobby } from '@/components/game/RoomLobby';
 import { Brand } from '@/components/ui';
 import { chooseBotMove, createGame, legalMoves, move, roll, type Difficulty, type LudoState } from '@/lib/ludo';
-import { BOT_ACTION_MS, MODE_LABEL, PLAYER_ACTION_MS, type Guest, type Mode, type Room } from '@/lib/game-types';
+import { turnActionDelay } from '@/lib/ludo-timing';
+import { unlockGameAudio } from '@/lib/game-audio';
+import { MODE_LABEL, type Guest, type Mode, type Room } from '@/lib/game-types';
 
 export default function PlayClient() {
   const search = useSearchParams();
@@ -38,6 +40,17 @@ export default function PlayClient() {
   const inviteJoined = useRef(false);
   const rejoinCode = useRef<string | null>(null);
   const resumeMatch = useRef(false);
+  const previousGame = useRef<LudoState | null>(null);
+
+  useEffect(() => {
+    // Starting/joining a game also unlocks sounds for the opponent's first roll.
+    window.addEventListener('pointerdown', unlockGameAudio);
+    window.addEventListener('keydown', unlockGameAudio);
+    return () => {
+      window.removeEventListener('pointerdown', unlockGameAudio);
+      window.removeEventListener('keydown', unlockGameAudio);
+    };
+  }, []);
 
   const send = useCallback((message: object) => {
     if (socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(JSON.stringify(message));
@@ -132,7 +145,8 @@ export default function PlayClient() {
       return;
     }
     const bot = game.players[game.turn].bot;
-    const actionTime = bot ? BOT_ACTION_MS : PLAYER_ACTION_MS;
+    const actionTime = turnActionDelay(game, previousGame.current);
+    previousGame.current = game;
     setLocalDeadline(Date.now() + actionTime);
     const timer = setTimeout(() => setGame(previous => {
       if (previous !== game) return previous;
