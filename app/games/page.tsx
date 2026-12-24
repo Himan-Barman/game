@@ -13,6 +13,7 @@ export default function Games() {
       <div className="game-grid">
         {games.map(game=><GameCard key={game.id} game={game.artwork} title={game.name} subtitle={game.description} href={game.href}/>)}
       </div>
+      <p><a href="/stickers/credits.txt">Sticker artwork credits</a></p>
     </main>
   </div>;
 }

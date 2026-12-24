@@ -1,19 +1,26 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { Sticker, X } from 'lucide-react';
-import { STICKER_PACKS, STICKERS, type ReceivedSticker, type StickerId } from '@/lib/game-stickers';
+import { useEffect, useRef } from 'react';
+import { X } from 'lucide-react';
+import { STICKER_PICKER_ITEMS, STICKERS, type ReceivedSticker, type StickerId } from '@/lib/game-stickers';
+
+function StickerArtwork({asset,lazy=false}:{asset:string;lazy?:boolean}) {
+  const file=`/stickers/noto/${asset}`;
+  return <picture aria-hidden="true">
+    <source media="(prefers-reduced-motion: reduce)" srcSet={`${file}-still.webp`}/>
+    <img src={`${file}.webp`} alt="" width={72} height={72} loading={lazy?'lazy':undefined} decoding="async" draggable={false}/>
+  </picture>;
+}
 
 export function StickerPicker({name,onPick,onClose}: {
   name:string;
   onPick:(sticker:StickerId)=>void;
   onClose:(restoreFocus:boolean)=>void;
 }) {
-  const [pack,setPack]=useState(0);
   const pickerRef=useRef<HTMLElement>(null);
-  const firstPack=useRef<HTMLButtonElement>(null);
+  const firstSticker=useRef<HTMLButtonElement>(null);
 
-  useEffect(()=>{firstPack.current?.focus({preventScroll:true});},[]);
+  useEffect(()=>{firstSticker.current?.focus({preventScroll:true});},[]);
   useEffect(()=>{
     const outside=(event:PointerEvent)=>{
       const target=event.target;
@@ -30,28 +37,23 @@ export function StickerPicker({name,onPick,onClose}: {
     };
   },[onClose]);
 
-  return <aside id="match-sticker-picker" className="sticker-picker" ref={pickerRef} aria-label="Sticker picker">
+  return <aside id="match-sticker-picker" className="sticker-picker" ref={pickerRef} aria-label={`Stickers for ${name}`}>
     <header className="sticker-picker__heading">
-      <Sticker size={16} aria-hidden="true"/>
-      <div><strong>Sticker for {name}</strong><small>Only they’ll see it</small></div>
       <button type="button" onClick={()=>onClose(true)} aria-label="Close stickers"><X size={18}/></button>
     </header>
-    <div className="sticker-picker__packs" role="group" aria-label="Sticker packs">
-      {STICKER_PACKS.map(({title},index)=><button type="button" ref={index===0?firstPack:undefined} aria-pressed={pack===index} key={title} onClick={()=>setPack(index)}>{title}</button>)}
-    </div>
-    <div className="sticker-picker__grid" role="group" aria-label={`${STICKER_PACKS[pack].title} stickers`}>
-      {STICKER_PACKS[pack].stickers.map(sticker=><button key={sticker.id} type="button" aria-label={`Send ${sticker.label}`} title={sticker.label} onClick={()=>onPick(sticker.id)}>
-        <span data-motion={sticker.motion} aria-hidden="true">{sticker.glyph}</span>
+    <div className="sticker-picker__grid" role="group" aria-label="Animated stickers">
+      {STICKER_PICKER_ITEMS.map((sticker,index)=><button key={sticker.id} type="button" ref={index===0?firstSticker:undefined} aria-label={`Send ${sticker.label}`} onClick={()=>onPick(sticker.id)}>
+        <StickerArtwork asset={sticker.asset} lazy/>
       </button>)}
     </div>
   </aside>;
 }
 
-export function StickerNotice({event,sender}:{event:ReceivedSticker;sender:string}) {
-  const sticker=STICKERS.find(item=>item.id===event.sticker);
+export function SeatSticker({stickerId,sender}:{stickerId:ReceivedSticker['sticker'];sender:string}) {
+  const sticker=STICKERS.find(item=>item.id===stickerId);
   if(!sticker)return null;
-  return <div className="sticker-notice" role="status">
-    <span className="sticker-notice__glyph" data-motion={sticker.motion} aria-hidden="true">{sticker.glyph}</span>
-    <div><strong>{sticker.label}</strong><small>From {sender}</small></div>
-  </div>;
+  return <span className="arena-seat__incoming-sticker" role="status">
+    <span className="sr-only">{sender} sent {sticker.label}</span>
+    <StickerArtwork asset={sticker.asset}/>
+  </span>;
 }

@@ -111,8 +111,8 @@ describe('authoritative room server',()=>{
       const leaked: any[]=[];
       const watch=(raw:WebSocket.RawData)=>{const event=JSON.parse(raw.toString());if(event.type==='sticker')leaked.push(event);};
       observers.forEach(({ws})=>ws.on('message',watch));
-      send(sender.ws,{type:'sendSticker',matchId:views[0].matchId,to:recipient.guest.id,sticker:'dice'});
-      expect(await delivered).toMatchObject({from:sender.guest.id,sticker:'dice',matchId:views[0].matchId});
+      send(sender.ws,{type:'sendSticker',matchId:views[0].matchId,to:recipient.guest.id,sticker:'victory'});
+      expect(await delivered).toMatchObject({from:sender.guest.id,sticker:'victory',matchId:views[0].matchId});
       expect(await confirmed).toMatchObject({to:recipient.guest.id,matchId:views[0].matchId});
       const rejected=waitMessage(recipient.ws,data=>data.type==='stickerError');
       send(recipient.ws,{type:'sendSticker',matchId:views[0].matchId,to:recipient.guest.id,sticker:'clap'});

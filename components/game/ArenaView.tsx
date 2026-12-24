@@ -10,7 +10,7 @@ import { useDiceRollAnimation, type DiceRollVisual } from './useDiceRollAnimatio
 import { useTokenAnimation } from './useTokenAnimation';
 import { MatchRoomPanel } from './MatchRoomPanel';
 import { VoicePanel } from './VoicePanel';
-import { StickerNotice, StickerPicker } from './StickerPicker';
+import { SeatSticker, StickerPicker } from './StickerPicker';
 import type { RoomVoice } from './useRoomVoice';
 import { COLORS, finishStep, globalSquare, isSafe, type LudoState, type Player } from '@/lib/ludo';
 import { connectionLabel, memberPhoto, PLAYER_ACTION_MS, REACTIONS, type Mode, type Reaction, type Room, type RoomConnection, type RoomReaction } from '@/lib/game-types';
@@ -20,7 +20,7 @@ import type { ReceivedSticker, StickerId } from '@/lib/game-stickers';
 
 type Panel='microphone'|'speaker'|'details'|null;
 
-function PlayerSeat({player,state,active,canRoll,isYou,diceRoll,showDice,onRoll,slot,photo,offline,voiceLinked,reaction,stickerButton}:{player:Player;state:LudoState;active:boolean;canRoll:boolean;isYou:boolean;diceRoll:DiceRollVisual|null;showDice:boolean;onRoll:()=>void;slot:number;photo?:string;offline:boolean;voiceLinked:boolean;reaction:RoomReaction|null;stickerButton?:React.ReactNode}) {
+function PlayerSeat({player,state,active,canRoll,isYou,diceRoll,showDice,onRoll,slot,photo,offline,voiceLinked,reaction,stickerButton,incomingSticker}:{player:Player;state:LudoState;active:boolean;canRoll:boolean;isYou:boolean;diceRoll:DiceRollVisual|null;showDice:boolean;onRoll:()=>void;slot:number;photo?:string;offline:boolean;voiceLinked:boolean;reaction:RoomReaction|null;stickerButton?:React.ReactNode;incomingSticker:ReceivedSticker|null}) {
   const place=state.rankings.indexOf(player.id);
   const status=place>=0?`Finished #${place+1}`:player.resigned?'Left match':offline?'Disconnected':active?isYou?'Your turn':player.bot?'Computer is playing':'Their turn':player.bot?'Computer':'Waiting';
   const lastValue = state.lastRoll?.playerId === player.id ? state.lastRoll.value : 1;
@@ -31,6 +31,7 @@ function PlayerSeat({player,state,active,canRoll,isYou,diceRoll,showDice,onRoll,
     <span className="arena-seat__identity"><strong>{player.name}{voiceLinked&&<span className="arena-seat__voice" title="Voice connected" aria-label="Voice connected"/>}</strong><small>{status}</small></span>
     {reaction&&<span key={reaction.sequence} className="arena-seat__reaction" role="status" aria-label={`${player.name} reacted`}>{REACTIONS[reaction.reaction]}</span>}
     {stickerButton}
+    {incomingSticker&&<SeatSticker key={incomingSticker.sequence} stickerId={incomingSticker.sticker} sender={player.name}/>}
     {showDice && <div className="arena-seat__dice" data-roll={diceRoll?.result === null ? 'pending' : diceRoll?.rolling ? 'rolling' : 'resting'}>
       {canRoll
         ? <button type="button" className="arena-seat__roll" onClick={onRoll} aria-label="Roll dice" title="Roll dice">{cube}</button>
@@ -51,7 +52,7 @@ export function ArenaView({voice,state,room,mode,playerId,ownAvatar,connection,d
   },[]);
   const connected=connection==='connected';
   const stickerRecipient=connected&&state.phase!=='finished'?room?.members.find(member=>member.id===stickerTarget&&member.connected):undefined;
-  const stickerSender=receivedSticker&&receivedSticker.matchId===room?.matchId?state.players.find(player=>player.id===receivedSticker.from):undefined;
+  const matchSticker=receivedSticker?.matchId===room?.matchId?receivedSticker:null;
   useEffect(()=>{if(stickerTarget&&!stickerRecipient)closeStickers(false);},[stickerTarget,stickerRecipient,closeStickers]);
   const openStickers=(event:MouseEvent<HTMLButtonElement>,id:string)=>{
     if(stickerTarget===id){closeStickers(true);return;}
@@ -90,7 +91,7 @@ export function ArenaView({voice,state,room,mode,playerId,ownAvatar,connection,d
     const member=room?.members.find(member=>member.id===player.id);
     const stickerButton=room?.matchId&&state.phase!=='finished'&&member&&!member.bot&&member.id!==playerId?
       <button type="button" className="arena-seat__sticker" aria-label={`Send sticker to ${player.name}`} title={`Send sticker to ${player.name}`} aria-expanded={stickerTarget===member.id} aria-controls={stickerTarget===member.id?'match-sticker-picker':undefined} disabled={!connected||!member.connected} onClick={event=>openStickers(event,member.id)}><Sticker size={15} aria-hidden="true"/></button>:undefined;
-    return <PlayerSeat key={player.id} player={player} slot={slot} state={state} active={state.phase!=='finished'&&current.id===player.id} canRoll={!busy&&canAct&&state.phase==='roll'&&current.id===player.id} isYou={player.id===viewer.id} photo={player.id===viewer.id&&ownAvatar?ownAvatar:memberPhoto(member)} diceRoll={diceRoll?.playerId===player.id?diceRoll:null} showDice={diceRoll?diceRoll.playerId===player.id:state.phase!=='finished'&&current.id===player.id} onRoll={animateRoll} offline={member?.connected===false} voiceLinked={voice.connected.includes(player.id)} reaction={reaction?.playerId===player.id?reaction:null} stickerButton={stickerButton}/>;
+    return <PlayerSeat key={player.id} player={player} slot={slot} state={state} active={state.phase!=='finished'&&current.id===player.id} canRoll={!busy&&canAct&&state.phase==='roll'&&current.id===player.id} isYou={player.id===viewer.id} photo={player.id===viewer.id&&ownAvatar?ownAvatar:memberPhoto(member)} diceRoll={diceRoll?.playerId===player.id?diceRoll:null} showDice={diceRoll?diceRoll.playerId===player.id:state.phase!=='finished'&&current.id===player.id} onRoll={animateRoll} offline={member?.connected===false} voiceLinked={voice.connected.includes(player.id)} reaction={reaction?.playerId===player.id?reaction:null} stickerButton={stickerButton} incomingSticker={matchSticker?.from===player.id?matchSticker:null}/>;
   };
   return <main className="play-arena" onPointerDown={unlockGameAudio} onKeyDown={unlockGameAudio}>
     <header className="arena-toolbar">
@@ -110,7 +111,6 @@ export function ArenaView({voice,state,room,mode,playerId,ownAvatar,connection,d
     <div className="arena-table"><div className="arena-seats arena-seats--top" data-seat-count={upper.length} style={{'--seat-count':upper.length} as React.CSSProperties}>{upper.map(seat)}</div>
       <div className="board-stage"><div className="board-stage__board"><LudoBoard state={state} positions={positions} rotation={rotation} returning={returning} stepDuration={duration} activePlayerId={busy?undefined:playerId} onToken={onMove}/></div></div>
       <div className="arena-seats arena-seats--bottom" data-seat-count={lower.length} style={{'--seat-count':lower.length} as React.CSSProperties}>{lower.map(seat)}</div>
-      {receivedSticker&&stickerSender&&<StickerNotice key={receivedSticker.sequence} event={receivedSticker} sender={stickerSender.name}/>}
       </div>
       {room&&<MatchRoomPanel room={room} playerId={playerId} open={chatOpen&&!stickerRecipient} connected={connected} input={chatInput} error={error} onClose={()=>setChatOpen(false)} onInput={onChatInput} onSend={onChatSend} onReact={onReact}/>}
       {stickerRecipient&&<StickerPicker key={stickerRecipient.id} name={stickerRecipient.name} onClose={closeStickers} onPick={sticker=>{onSendSticker(stickerRecipient.id,sticker);closeStickers(true);}}/>}

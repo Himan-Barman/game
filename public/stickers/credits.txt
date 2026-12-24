@@ -1,0 +1,8 @@
+Animated Noto Emoji by Google, licensed under Creative Commons Attribution 4.0 International.
+
+Project and original artwork: https://googlefonts.github.io/noto-emoji-animation/
+Source WebP files: https://fonts.gstatic.com/s/e/notoemoji/latest/{codepoint}/512.webp
+License: https://creativecommons.org/licenses/by/4.0/
+
+Bro Play resized the artwork, reduced the number of frames for the sticker tray,
+and generated stills for players who prefer reduced motion.
