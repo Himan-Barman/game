@@ -1,6 +1,7 @@
 import type { LudoState } from './ludo';
 
 export type Mode = 'local' | 'computer' | 'online' | 'private';
+export type PlayProfile = { name: string; username: string; avatar: string };
 export const PLAYER_ACTION_MS = 60_000;
 export const BOT_ACTION_MS = 2250;
 export type VoiceControl = 'microphone' | 'speaker';
@@ -20,10 +21,3 @@ export type Room = {
 };
 
 export const memberPhoto=(member:Room['members'][number]|undefined)=>member?.avatarId?`/api/players/avatar?user=${encodeURIComponent(member.avatarId)}`:undefined;
-
-export const MODE_LABEL: Record<Mode, string> = {
-  local: 'Pass & play',
-  computer: 'Vs computer',
-  online: 'Online match',
-  private: 'Private room',
-};

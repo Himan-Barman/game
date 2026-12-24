@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, Wifi, WifiOff } from 'lucide-react';
 import { useRoomVoice } from '@/components/game/useRoomVoice';
 import { EmailDialog } from '@/components/game/EmailDialog';
@@ -16,18 +15,13 @@ import { rollDie } from '@/lib/game-random';
 import { clearLocalGame, loadLocalGame, saveLocalGame } from '@/lib/local-game';
 import { actionDeadline, turnActionDelay } from '@/lib/ludo-timing';
 import { unlockGameAudio } from '@/lib/game-audio';
-import { MODE_LABEL, type Guest, type Mode, type Room } from '@/lib/game-types';
-import { request } from '@/lib/api-client';
+import { type Guest, type Mode, type PlayProfile, type Room } from '@/lib/game-types';
 
-export default function PlayClient() {
-  const search = useSearchParams();
-  const queryMode = search.get('mode');
-  const [mode, setMode] = useState<Mode>(queryMode === 'local' || queryMode === 'online' || queryMode === 'private' ? queryMode : 'computer');
+export default function PlayClient({mode, inviteCode, profile}: {mode: Mode; inviteCode: string; profile: PlayProfile | null}) {
   const [count, setCount] = useState(4);
   const [difficulty, setDifficulty] = useState<Difficulty>('medium');
   const [name, setName] = useState('You');
-  const [ownAvatar, setOwnAvatar] = useState<string>();
-  const [roomCode, setRoomCode] = useState(search.get('room')?.toUpperCase() ?? '');
+  const [roomCode, setRoomCode] = useState(inviteCode.length === 6 ? inviteCode : '');
   const [game, setGame] = useState<LudoState | null>(null);
   const [room, setRoom] = useState<Room | null>(null);
   const [guest, setGuest] = useState<Guest | null>(null);
@@ -61,14 +55,6 @@ export default function PlayClient() {
       }
     } catch { setError('Your saved game could not be restored. You can start a new match.'); }
   }, [mode]);
-
-  useEffect(() => {
-    let active = true;
-    void request<{user: {avatar: string} | null}>('me').then(({user}) => {
-      if (active) setOwnAvatar(user?.avatar);
-    }).catch(() => {});
-    return () => { active = false; };
-  }, []);
 
   useEffect(() => {
     // Starting/joining a game also unlocks sounds for the opponent's first roll.
@@ -106,7 +92,7 @@ export default function PlayClient() {
         retries = 0;
         let remembered: Guest | null = null;
         try { remembered = JSON.parse(localStorage.getItem('broplay-guest') || 'null') as Guest | null; } catch { /* Create a new guest. */ }
-        socket.send(JSON.stringify({ type: 'hello', id: remembered?.id, secret: remembered?.secret, name: name.trim() || 'Guest Player' }));
+        socket.send(JSON.stringify({ type: 'hello', id: remembered?.id, secret: remembered?.secret, name: 'Guest Player' }));
       };
       socket.onmessage = event => {
         let message: Record<string, any>;
@@ -121,10 +107,9 @@ export default function PlayClient() {
           setName(identity.name);
           setError('');
           if(!message.accountId) localStorage.setItem('broplay-guest', JSON.stringify(identity));
-          const invite = search.get('room');
-          if (invite && !inviteJoined.current) {
+          if (inviteCode && !inviteJoined.current) {
             inviteJoined.current = true;
-            socket.send(JSON.stringify({ type: 'join', code: invite.toUpperCase() }));
+            socket.send(JSON.stringify({ type: 'join', code: inviteCode }));
           } else if (rejoinCode.current) {
             socket.send(JSON.stringify({ type: 'join', code: rejoinCode.current, resume: resumeMatch.current }));
           }
@@ -159,14 +144,14 @@ export default function PlayClient() {
     };
     connect();
     return () => { closed = true; clearTimeout(retryTimer); socketRef.current?.close(); socketRef.current = null; };
-  }, [mode]);
+  }, [mode, inviteCode]);
 
   useEffect(() => {
-    if (guest && connected && !room?.state && (mode === 'online' || mode === 'private') && name.trim() && name.trim() !== guest.name) {
+    if (!profile && guest && connected && !room?.state && (mode === 'online' || mode === 'private') && name.trim() && name.trim() !== guest.name) {
       send({ type: 'rename', name: name.trim() });
       setGuest({ ...guest, name: name.trim() });
     }
-  }, [name, guest, connected, room?.state, mode, send]);
+  }, [profile, name, guest, connected, room?.state, mode, send]);
 
   useEffect(() => {
     if (mode !== 'local' && mode !== 'computer') return;
@@ -201,7 +186,7 @@ export default function PlayClient() {
   const startLocal = () => {
     const players = Array.from({ length: count }, (_, index) => ({
       id: `local-${index}`,
-      name: index === 0 ? name.trim() || 'You' : mode === 'computer' ? `Computer ${index}` : `Player ${index + 1}`,
+      name: index === 0 ? profile?.name ?? (name.trim() || 'You') : mode === 'computer' ? `Computer ${index}` : `Player ${index + 1}`,
       bot: index > 0 && mode === 'computer' ? difficulty : undefined,
     }));
     localClock.current = null;
@@ -239,13 +224,13 @@ export default function PlayClient() {
   };
 
   return <div className="play-shell">
-    {!state && <header className="play-header"><div className="play-header__inner container"><Link href="/" className="play-header__back" aria-label="Back to home"><ArrowLeft size={19} /></Link><Brand compact /><div className="play-header__game"><span>Classic Ludo</span><small>{MODE_LABEL[mode]}</small></div><span className={`connection-pill ${connected ? 'is-online' : ''}`}>{online ? connected ? <><Wifi size={15} /> Connected</> : <><WifiOff size={15} /> Reconnecting</> : <><WifiOff size={15} /> Offline ready</>}</span>{online && connected && emailEnabled && <button className="email-trigger" onClick={() => { setEmailOpen(true); setEmailSent(false); setError(''); }}>{verifiedEmail ? 'Verified email' : 'Verify email'}</button>}</div></header>}
+    {!state && <header className="play-header"><div className="play-header__inner container"><Link href={profile ? '/home' : '/'} className="play-header__back" aria-label="Back to home"><ArrowLeft size={19} /></Link><Brand compact /><div className="play-header__game"><span>Classic Ludo</span></div>{online && <span className={`connection-pill ${connected ? 'is-online' : ''}`}>{connected ? <><Wifi size={15} /> Connected</> : <><WifiOff size={15} /> Connecting</>}</span>}{online && connected && emailEnabled && <button className="email-trigger" onClick={() => { setEmailOpen(true); setEmailSent(false); setError(''); }}>{verifiedEmail ? 'Verified email' : 'Verify email'}</button>}</div></header>}
     {emailOpen && online && <EmailDialog sent={emailSent} verified={verifiedEmail} error={error}
       onRequest={email => send({ type: 'emailRequest', email })}
       onConfirm={code => send({ type: 'emailConfirm', code })}
       onClose={() => setEmailOpen(false)} />}
-    {!state && !room && <GameSetup mode={mode} count={count} difficulty={difficulty} name={name} roomCode={roomCode} connected={connected} guestReady={Boolean(guest)} error={error} onMode={next => { setMode(next); setError(''); }} onCount={setCount} onDifficulty={setDifficulty} onName={setName} onRoomCode={setRoomCode} onStartLocal={startLocal} onOnlineAction={() => send({ type: mode === 'online' ? 'find' : 'create', capacity: count })} onJoin={() => send({ type: 'join', code: roomCode })} />}
+    {!state && !room && <GameSetup mode={mode} profile={profile} count={count} difficulty={difficulty} name={name} roomCode={roomCode} onlineReady={connected && Boolean(guest)} error={error} onCount={setCount} onDifficulty={setDifficulty} onName={setName} onRoomCode={setRoomCode} onStartLocal={startLocal} onOnlineAction={() => send({ type: mode === 'online' ? 'find' : 'create', capacity: count })} onJoin={() => send({ type: 'join', code: roomCode })} />}
     {!state && room && <RoomLobby room={room} guestId={guest?.id} error={error} onReady={ready => send({ type: 'ready', value: ready })} onAddBot={() => send({ type: 'addBot' })} onStart={() => send({ type: 'start' })} onLeave={() => send({ type: 'leave' })} />}
-    {state && <ArenaView voice={voice} state={state} room={room} mode={mode} playerId={playerId} ownAvatar={ownAvatar} connected={!online||connected} tick={online?tick+serverOffset:tick} deadline={online ? room?.deadline ?? null : localDeadline} error={error} chatInput={chatInput} panel={panel} onRoll={doRoll} onMove={doMove} onNew={newGame} onLeave={leaveMatch} onChatInput={setChatInput} onChatSend={sendChat} onPanelChange={setPanel} />}
+    {state && <ArenaView voice={voice} state={state} room={room} mode={mode} playerId={playerId} ownAvatar={profile?.avatar} connected={!online||connected} tick={online?tick+serverOffset:tick} deadline={online ? room?.deadline ?? null : localDeadline} error={error} chatInput={chatInput} panel={panel} onRoll={doRoll} onMove={doMove} onNew={newGame} onLeave={leaveMatch} onChatInput={setChatInput} onChatSend={sendChat} onPanelChange={setPanel} />}
   </div>;
 }
