@@ -11,20 +11,20 @@ import { MatchRoomPanel } from './MatchRoomPanel';
 import { VoicePanel } from './VoicePanel';
 import type { RoomVoice } from './useRoomVoice';
 import { COLORS, finishStep, type LudoState, type Player } from '@/lib/ludo';
-import { PLAYER_ACTION_MS, type Mode, type Room } from '@/lib/game-types';
+import { memberPhoto, PLAYER_ACTION_MS, type Mode, type Room } from '@/lib/game-types';
 import { boardRotation, seatSlots, singleLegalMove } from '@/lib/ludo-presentation';
 import { unlockGameAudio } from '@/lib/game-audio';
 
 type Panel='chat'|'microphone'|'speaker'|'details'|null;
 
-function PlayerSeat({player,state,active,canRoll,isYou,diceRoll,showDice,onRoll,slot}:{player:Player;state:LudoState;active:boolean;canRoll:boolean;isYou:boolean;diceRoll:DiceRollVisual|null;showDice:boolean;onRoll:()=>void;slot:number}) {
+function PlayerSeat({player,state,active,canRoll,isYou,diceRoll,showDice,onRoll,slot,photo}:{player:Player;state:LudoState;active:boolean;canRoll:boolean;isYou:boolean;diceRoll:DiceRollVisual|null;showDice:boolean;onRoll:()=>void;slot:number;photo?:string}) {
   const place=state.rankings.indexOf(player.id);
   const status=place>=0?`Finished #${place+1}`:player.resigned?'Left match':active?isYou?'Your turn':player.bot?'Computer is playing':'Their turn':player.bot?'Computer':'Waiting';
   const lastValue = state.lastRoll?.playerId === player.id ? state.lastRoll.value : 1;
   const value = diceRoll?.result ?? (active && state.dice ? state.dice : lastValue);
   const cube = <Die3D key={diceRoll?.result === null ? 'pending' : 'die'} value={value} rolling={diceRoll?.rolling} flatAtRest/>;
   return <div className={`arena-seat ${active?'is-active':''} ${isYou?'is-you':''}`} data-player-id={player.id} style={{'--seat-color':COLORS[player.seat],gridColumn:slot+1} as React.CSSProperties}>
-    <PlayerAvatar name={player.name} color={COLORS[player.seat]} size="sm"/>
+    <PlayerAvatar name={player.name} color={COLORS[player.seat]} size="sm" photo={photo}/>
     <span className="arena-seat__identity"><strong>{player.name}</strong><small>{status}</small></span>
     {showDice && <div className="arena-seat__dice" data-roll={diceRoll?.result === null ? 'pending' : diceRoll?.rolling ? 'rolling' : 'resting'}>
       {canRoll
@@ -34,7 +34,7 @@ function PlayerSeat({player,state,active,canRoll,isYou,diceRoll,showDice,onRoll,
   </div>;
 }
 
-export function ArenaView({voice,state,room,mode,playerId,connected=true,deadline,tick,error,chatInput,panel,onRoll,onMove,onNew,onLeave,onChatInput,onChatSend,onPanelChange}:{voice:RoomVoice;state:LudoState;room:Room|null;mode:Mode;playerId?:string;connected?:boolean;deadline:number|null;tick:number;error:string;chatInput:string;panel:Panel;onRoll:()=>void;onMove:(token:number)=>void;onNew:()=>void;onLeave:()=>void;onChatInput:(text:string)=>void;onChatSend:(text:string,recipients?:string[])=>void;onPanelChange:(panel:Panel)=>void}) {
+export function ArenaView({voice,state,room,mode,playerId,ownAvatar,connected=true,deadline,tick,error,chatInput,panel,onRoll,onMove,onNew,onLeave,onChatInput,onChatSend,onPanelChange}:{voice:RoomVoice;state:LudoState;room:Room|null;mode:Mode;playerId?:string;ownAvatar?:string;connected?:boolean;deadline:number|null;tick:number;error:string;chatInput:string;panel:Panel;onRoll:()=>void;onMove:(token:number)=>void;onNew:()=>void;onLeave:()=>void;onChatInput:(text:string)=>void;onChatSend:(text:string,recipients?:string[])=>void;onPanelChange:(panel:Panel)=>void}) {
   const leaveDialog = useRef<HTMLDialogElement>(null);
   const current=state.players[state.turn];
   const canAct=connected && state.phase!=='finished' && current?.id===playerId;
@@ -50,7 +50,7 @@ export function ArenaView({voice,state,room,mode,playerId,connected=true,deadlin
   const rotation = boardRotation(state.board, viewer.seat);
   const {upper,lower} = seatSlots(state,viewer.seat);
   const automatic = singleLegalMove(state) !== null;
-  const seat=(player:Player|undefined,slot:number)=>player?<PlayerSeat key={player.id} player={player} slot={slot} state={state} active={state.phase!=='finished'&&current.id===player.id} canRoll={!busy&&canAct&&state.phase==='roll'&&current.id===player.id} isYou={player.id===viewer.id} diceRoll={diceRoll?.playerId===player.id?diceRoll:null} showDice={diceRoll?diceRoll.playerId===player.id:state.phase!=='finished'&&current.id===player.id} onRoll={animateRoll}/>:null;
+  const seat=(player:Player|undefined,slot:number)=>player?<PlayerSeat key={player.id} player={player} slot={slot} state={state} active={state.phase!=='finished'&&current.id===player.id} canRoll={!busy&&canAct&&state.phase==='roll'&&current.id===player.id} isYou={player.id===viewer.id} photo={player.id===viewer.id&&ownAvatar?ownAvatar:memberPhoto(room?.members.find(member=>member.id===player.id))} diceRoll={diceRoll?.playerId===player.id?diceRoll:null} showDice={diceRoll?diceRoll.playerId===player.id:state.phase!=='finished'&&current.id===player.id} onRoll={animateRoll}/>:null;
   return <main className="play-arena" onPointerDown={unlockGameAudio} onKeyDown={unlockGameAudio}>
     <header className="arena-toolbar">
       <button className="arena-toolbar__back" onClick={() => leaveDialog.current?.showModal()} aria-label="Leave match"><DoorOpen size={19}/></button>

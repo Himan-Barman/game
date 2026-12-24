@@ -12,12 +12,14 @@ export type Room = {
   capacity: number;
   private: boolean;
   host: string;
-  members: { id: string; name: string; ready: boolean; bot?: boolean; connected: boolean }[];
+  members: { id: string; name: string; ready: boolean; bot?: boolean; connected: boolean; avatarId?: string }[];
   state?: LudoState;
   chat: { id: string; playerId?: string; name: string; text: string; time: number; recipients?: string[] }[];
   deadline: number | null;
   serverTime?: number;
 };
+
+export const memberPhoto=(member:Room['members'][number]|undefined)=>member?.avatarId?`/api/players/avatar?user=${encodeURIComponent(member.avatarId)}`:undefined;
 
 export const MODE_LABEL: Record<Mode, string> = {
   local: 'Pass & play',

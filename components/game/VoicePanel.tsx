@@ -2,8 +2,9 @@
 
 import { useEffect, useRef } from 'react';
 import { Mic, MicOff, Volume2, VolumeX } from 'lucide-react';
+import { PlayerAvatar } from '@/components/ui';
 import type { RoomVoice } from './useRoomVoice';
-import type { Room, VoiceControl } from '@/lib/game-types';
+import { memberPhoto, type Room, type VoiceControl } from '@/lib/game-types';
 
 export function VoicePanel({ voice, room, playerId, control, open, onOpenChange }: {
   voice: RoomVoice;
@@ -55,6 +56,7 @@ export function VoicePanel({ voice, room, playerId, control, open, onOpenChange 
         const active = voice.connected.includes(player.id) && (isMicrophone ? link?.sendAudio : link?.receiveAudio);
         const status = !player.connected ? 'Offline' : !enabled ? 'Muted' : active ? 'Connected' : 'Waiting for player';
         return <div className="arena-voice__player" key={player.id}>
+          <PlayerAvatar name={player.name} color="#7bb5ff" size="sm" photo={memberPhoto(player)}/>
           <div><strong>{player.name}</strong><small>{status}</small></div>
           <button type="button" onClick={() => void voice.toggle(control, player.id)} disabled={Boolean(voice.busy) || (!player.connected && !enabled)}
             aria-label={isMicrophone ? `${enabled ? 'Stop speaking' : 'Speak'} to ${player.name}` : `${enabled ? 'Mute' : 'Hear'} ${player.name}`}

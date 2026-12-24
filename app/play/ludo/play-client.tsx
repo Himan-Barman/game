@@ -17,6 +17,7 @@ import { clearLocalGame, loadLocalGame, saveLocalGame } from '@/lib/local-game';
 import { actionDeadline, turnActionDelay } from '@/lib/ludo-timing';
 import { unlockGameAudio } from '@/lib/game-audio';
 import { MODE_LABEL, type Guest, type Mode, type Room } from '@/lib/game-types';
+import { request } from '@/lib/api-client';
 
 export default function PlayClient() {
   const search = useSearchParams();
@@ -25,6 +26,7 @@ export default function PlayClient() {
   const [count, setCount] = useState(4);
   const [difficulty, setDifficulty] = useState<Difficulty>('medium');
   const [name, setName] = useState('You');
+  const [ownAvatar, setOwnAvatar] = useState<string>();
   const [roomCode, setRoomCode] = useState(search.get('room')?.toUpperCase() ?? '');
   const [game, setGame] = useState<LudoState | null>(null);
   const [room, setRoom] = useState<Room | null>(null);
@@ -59,6 +61,14 @@ export default function PlayClient() {
       }
     } catch { setError('Your saved game could not be restored. You can start a new match.'); }
   }, [mode]);
+
+  useEffect(() => {
+    let active = true;
+    void request<{user: {avatar: string} | null}>('me').then(({user}) => {
+      if (active) setOwnAvatar(user?.avatar);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     // Starting/joining a game also unlocks sounds for the opponent's first roll.
@@ -236,6 +246,6 @@ export default function PlayClient() {
       onClose={() => setEmailOpen(false)} />}
     {!state && !room && <GameSetup mode={mode} count={count} difficulty={difficulty} name={name} roomCode={roomCode} connected={connected} guestReady={Boolean(guest)} error={error} onMode={next => { setMode(next); setError(''); }} onCount={setCount} onDifficulty={setDifficulty} onName={setName} onRoomCode={setRoomCode} onStartLocal={startLocal} onOnlineAction={() => send({ type: mode === 'online' ? 'find' : 'create', capacity: count })} onJoin={() => send({ type: 'join', code: roomCode })} />}
     {!state && room && <RoomLobby room={room} guestId={guest?.id} error={error} onReady={ready => send({ type: 'ready', value: ready })} onAddBot={() => send({ type: 'addBot' })} onStart={() => send({ type: 'start' })} onLeave={() => send({ type: 'leave' })} />}
-    {state && <ArenaView voice={voice} state={state} room={room} mode={mode} playerId={playerId} connected={!online||connected} tick={online?tick+serverOffset:tick} deadline={online ? room?.deadline ?? null : localDeadline} error={error} chatInput={chatInput} panel={panel} onRoll={doRoll} onMove={doMove} onNew={newGame} onLeave={leaveMatch} onChatInput={setChatInput} onChatSend={sendChat} onPanelChange={setPanel} />}
+    {state && <ArenaView voice={voice} state={state} room={room} mode={mode} playerId={playerId} ownAvatar={ownAvatar} connected={!online||connected} tick={online?tick+serverOffset:tick} deadline={online ? room?.deadline ?? null : localDeadline} error={error} chatInput={chatInput} panel={panel} onRoll={doRoll} onMove={doMove} onNew={newGame} onLeave={leaveMatch} onChatInput={setChatInput} onChatSend={sendChat} onPanelChange={setPanel} />}
   </div>;
 }

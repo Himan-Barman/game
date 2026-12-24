@@ -110,16 +110,29 @@ const error = (ws: WebSocket, message: string) => send(ws, { type: 'error', mess
 const roomOf = (id: string) => [...rooms.values()].find(r => r.members.some(m => m.id === id));
 async function broadcast(room: Room) {
   await persist();
-  const payload = { type: 'room', code: room.code, capacity: room.capacity, private: room.private, host: room.host, members: room.members.map(m => ({ ...m, connected: m.bot || sockets.has(m.id) })), state: room.state, chat: room.chat, deadline: room.deadline ?? null, serverTime:Date.now() };
   const hidden=new Set<string>();
   const blocked=new Map<string,Set<string>>();
+  const playersWithPhotos=new Set<string>();
   if(connection) {
-    const hiddenRows=await connection.database.query('SELECT id FROM chat_messages WHERE room_code=$1 AND hidden',[room.code]);
-    for(const row of hiddenRows.rows) hidden.add(row.id);
     const ids=room.members.map(member=>member.id).filter(id=>/^[0-9a-f-]{36}$/i.test(id));
-    const blocks=await connection.database.query('SELECT owner,target FROM blocks WHERE owner=ANY($1::uuid[])',[ids]);
+    const [hiddenRows,blocks,photos]=await Promise.all([
+      connection.database.query('SELECT id FROM chat_messages WHERE room_code=$1 AND hidden',[room.code]),
+      connection.database.query('SELECT owner,target FROM blocks WHERE owner=ANY($1::uuid[])',[ids]),
+      connection.database.query('SELECT user_id FROM profiles WHERE user_id=ANY($1::uuid[]) AND avatar LIKE $2',[ids,'data:image/webp;base64,%']),
+    ]);
+    for(const row of hiddenRows.rows) hidden.add(row.id);
     for(const row of blocks.rows) {if(!blocked.has(row.owner))blocked.set(row.owner,new Set());blocked.get(row.owner)!.add(row.target);}
+    for(const row of photos.rows) playersWithPhotos.add(row.user_id);
   }
+  const payload = {
+    type: 'room', code: room.code, capacity: room.capacity, private: room.private, host: room.host,
+    members: room.members.map(member => ({
+      ...member,
+      avatarId: playersWithPhotos.has(member.id) ? member.id : undefined,
+      connected: Boolean(member.bot || sockets.has(member.id)),
+    })),
+    state: room.state, chat: room.chat, deadline: room.deadline ?? null, serverTime:Date.now(),
+  };
   for (const m of room.members) if (!m.bot) {
     const socket=sockets.get(m.id);
     if(socket) send(socket,{...payload,chat:room.chat.filter(message=>!hidden.has(message.id) && !blocked.get(m.id)?.has(message.playerId ?? '') && (!message.recipients || message.playerId===m.id || message.recipients.includes(m.id)))});

@@ -74,6 +74,7 @@ export function SelectInput({ className = '', children, ...props }: SelectHTMLAt
   return <select {...props} className={`ui-input ui-select ${className}`.trim()}>{children}</select>;
 }
 
-export function PlayerAvatar({ name, color, size = 'md' }: { name: string; color: string; size?: 'sm' | 'md' }) {
-  return <span className={`ui-avatar ui-avatar--${size}`} style={{ '--avatar-color': color } as CSSProperties} aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>;
+export function PlayerAvatar({ name, color, size = 'md', photo, className = '' }: { name: string; color: string; size?: 'sm' | 'md'; photo?: string; className?: string }) {
+  const image=photo?.startsWith('data:image/webp;')||photo?.startsWith('/api/players/avatar?')?photo:null;
+  return <span className={`ui-avatar ui-avatar--${size} ${className}`.trim()} style={{ '--avatar-color': color } as CSSProperties} aria-hidden="true">{name.slice(0, 1).toUpperCase()}{image&&<img key={image} src={image} alt="" onError={event=>{event.currentTarget.hidden=true;}}/>}</span>;
 }

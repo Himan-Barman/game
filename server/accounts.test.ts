@@ -7,6 +7,7 @@ import { api } from './api';
 import { GameStore } from './game-store';
 import { createGame, roll, resign } from '../lib/ludo';
 import { randomUUID } from 'node:crypto';
+import sharp from 'sharp';
 
 let pg: PGlite;
 let db: Database;
@@ -174,6 +175,24 @@ describe('persistent account security',()=>{
     expect(logout.status).toBe(200);
     expect((await fetch(base+'me',{headers:{Cookie:cookie}}).then(response=>response.json())).user).toBeNull();
   });
+  it('serves an uploaded player photo to signed-in players',async()=>{
+    const owner=await createAccount('photo-owner@example.com','photo_owner','a strong password 123','Photo owner');
+    const viewer=await createAccount('photo-viewer@example.com','photo_viewer','a strong password 123','Photo viewer');
+    const account=(await accounts.session(owner.session))!;
+    const png=await sharp({create:{width:128,height:128,channels:3,background:'#244050'}}).png().toBuffer();
+    const upload=await fetch(base+'avatar',{
+      method:'POST',
+      headers:{Cookie:`broplay_session=${owner.session}`,Origin:'http://localhost:3000','X-Broplay-Request':'1','Content-Type':'application/json'},
+      body:JSON.stringify({image:`data:image/png;base64,${png.toString('base64')}`}),
+    });
+    expect(upload.status).toBe(200);
+    const url=base+`players/avatar?user=${account.id}`;
+    expect((await fetch(url)).status).toBe(401);
+    const photo=await fetch(url,{headers:{Cookie:`broplay_session=${viewer.session}`}});
+    expect(photo.status).toBe(200);
+    expect(photo.headers.get('Content-Type')).toBe('image/webp');
+    expect((await sharp(Buffer.from(await photo.arrayBuffer())).metadata()).width).toBe(128);
+  });
   it('recovers committed rooms and keeps match results and statistics idempotent',async()=>{
     const user=(await db.query("SELECT id FROM users WHERE username='ben_player'")).rows[0];
     const game=createGame([{id:user.id,name:'Ben'},{id:'bot-test',name:'Computer',bot:'medium'}]);
@@ -242,8 +261,8 @@ describe('persistent account security',()=>{
     const a=(await accounts.session(first.session))!,b=(await accounts.session(second.session))!,c=(await accounts.session(third.session))!;
     await db.query("INSERT INTO rooms(code,game_id,snapshot) VALUES('654321','ludo','{}')");
     for(const user of [a,b,c]) await db.query('INSERT INTO room_players(room_code,player_id,user_id) VALUES($1,$2,$3)',['654321',user.id,user.id]);
-    await db.query('INSERT INTO chat_messages(id,room_code,user_id,player_id,body,recipients) VALUES($1,$2,$3,$4,$5,$6)',[randomUUID(),'654321',a.id,a.id,'For Bea only',[b.id]]);
-    await db.query('INSERT INTO chat_messages(id,room_code,user_id,player_id,body) VALUES($1,$2,$3,$4,$5)',[randomUUID(),'654321',a.id,a.id,'For everyone']);
+    await db.query('INSERT INTO chat_messages(id,room_code,user_id,player_id,body,recipients,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)',[randomUUID(),'654321',a.id,a.id,'For Bea only',[b.id],new Date('2026-01-01T12:00:00Z')]);
+    await db.query('INSERT INTO chat_messages(id,room_code,user_id,player_id,body,created_at) VALUES($1,$2,$3,$4,$5,$6)',[randomUUID(),'654321',a.id,a.id,'For everyone',new Date('2026-01-01T12:00:01Z')]);
     const history=async(session:string)=>{const response=await fetch(base+'chats',{headers:{Cookie:`broplay_session=${session}`}});expect(response.status).toBe(200);return response.json();};
     expect((await history(first.session)).messages.map((item:any)=>item.body)).toEqual(['For Bea only','For everyone']);
     expect((await history(second.session)).messages.map((item:any)=>item.body)).toEqual(['For Bea only','For everyone']);

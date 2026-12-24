@@ -97,6 +97,19 @@ export function api(accounts: Accounts, origin: string, live: { rooms: () => unk
       const user = await accounts.session(session);
       if (route === 'me' && !write) return json({user});
       if (!user) throw new HttpError(401,'Sign in to continue.');
+      if (route === 'players/avatar' && !write) {
+        const playerId=id.parse(url.searchParams.get('user'));
+        const row=(await db.query<{avatar:string}>(`SELECT p.avatar FROM profiles p JOIN users u ON u.id=p.user_id
+          WHERE u.id=$1 AND NOT u.suspended AND NOT EXISTS (
+            SELECT 1 FROM blocks b WHERE (b.owner=$1 AND b.target=$2) OR (b.owner=$2 AND b.target=$1)
+          )`,[playerId,user.id])).rows[0];
+        const prefix='data:image/webp;base64,';
+        if(!row?.avatar.startsWith(prefix)) throw new HttpError(404,'Photo not found.');
+        const image=Buffer.from(row.avatar.slice(prefix.length),'base64');
+        res.writeHead(200,{'Content-Type':'image/webp','Content-Length':image.length,'Cache-Control':'private, max-age=60','X-Content-Type-Options':'nosniff'});
+        res.end(image);
+        return;
+      }
       if (route === 'logout' && write) { await db.query('DELETE FROM sessions WHERE token_hash=$1',[tokenHash(session!)]); cookie(''); live.revoke(user.id); closeDirect(user.id); return json({ok:true}); }
       if (route === 'verification' && write) { if(user.verified_at) return json({ok:true,alreadyVerified:true});await accounts.sendOtp(user.id,user.email); return json({ok:true}); }
       if (route === 'password' && write) {
