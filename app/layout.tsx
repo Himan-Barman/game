@@ -6,7 +6,7 @@ import './game.css';
 import ServiceWorker from '@/components/ServiceWorker';
 
 export const metadata: Metadata = { title: 'Bro Play — Hey bro, let’s play', description: 'A new home for game night. Play Ludo together, locally or online.', manifest: '/manifest.webmanifest' };
-export const viewport: Viewport = { themeColor: '#0b0c0e', width: 'device-width', initialScale: 1 };
+export const viewport: Viewport = { themeColor: '#0b0c0e', width: 'device-width', initialScale: 1, interactiveWidget: 'resizes-content' };
 
 const manrope = localFont({
   src: '../node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2',

@@ -4,10 +4,11 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeF
 import { dirname } from 'node:path';
 import { WebSocketServer, WebSocket } from 'ws';
 import { z } from 'zod';
-import { applyCommand, cancelMatch, createGame, restoreLudoState, type LudoState } from '../lib/ludo';
+import { applyCommand, cancelMatch, createGame, resign, restoreLudoState, type LudoState } from '../lib/ludo';
 import { automaticCommand } from '../games/ludo/controller';
 import { actionDeadline, turnActionDelay } from '../lib/ludo-timing';
-import { type VoiceControl, type VoiceLink } from '../lib/game-types';
+import { REACTIONS, type Reaction, type VoiceControl, type VoiceLink } from '../lib/game-types';
+import { STICKERS, type StickerId } from '../lib/game-stickers';
 
 import { openDatabase, migrate } from './database';
 import { Accounts, resendMailer, type Mailer } from './accounts';
@@ -26,11 +27,13 @@ const verification = new EmailVerification(devMailboxFile ? (email,code)=>mailer
 const emailEnabled = Boolean(devMailboxFile || (process.env.RESEND_API_KEY && process.env.RESEND_FROM));
 type Guest = { id: string; secret: string; name: string; verifiedEmail?: string; accountId?: string };
 type Member = { id: string; name: string; ready: boolean; bot?: boolean };
-type Room = { code: string; capacity: number; private: boolean; host: string; members: Member[]; state?: LudoState; matchId?: string; lastAction?: {id:string;version:number}; chat: { id: string; playerId?: string; name: string; text: string; time: number; recipients?: string[] }[]; deadline?: number; timer?: NodeJS.Timeout; actions: Set<string>; receipts?:ActionReceipt[] };
+type Room = { code: string; capacity: number; private: boolean; host: string; members: Member[]; state?: LudoState; matchId?: string; rematchVotes?: string[]; lastAction?: {id:string;version:number}; chat: { id: string; playerId?: string; name: string; text: string; time: number; recipients?: string[] }[]; deadline?: number; timer?: NodeJS.Timeout; actions: Set<string>; receipts?:ActionReceipt[] };
 const rooms = new Map<string, Room>();
 const guests = new Map<string, Guest>();
 const sockets = new Map<string, WebSocket>();
 const voiceAudience = new Map<string, Record<VoiceControl, Set<string>>>();
+let reactionSequence=0;
+let stickerSequence=0;
 function audioAllowed(from: string, to: string) {
   return Boolean(voiceAudience.get(from)?.microphone.has(to) && voiceAudience.get(to)?.speaker.has(from));
 }
@@ -93,6 +96,9 @@ const input = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ready'), value: z.boolean() }),
   z.object({ type: z.literal('addBot') }),
   z.object({ type: z.literal('start') }),
+  z.object({ type: z.literal('rematch'), ready: z.boolean() }),
+  z.object({ type: z.literal('reaction'), reaction: z.enum(Object.keys(REACTIONS) as [Reaction,...Reaction[]]) }),
+  z.object({ type: z.literal('sendSticker'), matchId: z.string().uuid(), to: z.string().max(100), sticker: z.enum(STICKERS.map(sticker=>sticker.id) as [StickerId,...StickerId[]]) }),
   z.object({ type: z.literal('roll'), actionId: z.string().uuid(), version: z.number().int().nonnegative() }),
   z.object({ type: z.literal('move'), actionId: z.string().uuid(), version: z.number().int().nonnegative(), token: z.number().int().min(0).max(3) }),
   z.object({ type: z.literal('chat'), text: z.string().trim().min(1).max(160), recipients: z.array(z.string().max(100)).max(5).optional() }),
@@ -131,7 +137,7 @@ async function broadcast(room: Room) {
       avatarId: playersWithPhotos.has(member.id) ? member.id : undefined,
       connected: Boolean(member.bot || sockets.has(member.id)),
     })),
-    state: room.state, chat: room.chat, deadline: room.deadline ?? null, serverTime:Date.now(),
+    state: room.state, matchId:room.matchId, rematchVotes:room.rematchVotes, chat: room.chat, deadline: room.deadline ?? null, serverTime:Date.now(),
   };
   for (const m of room.members) if (!m.bot) {
     const socket=sockets.get(m.id);
@@ -165,8 +171,13 @@ async function schedule(room: Room, previous?: LudoState, recovering = false) {
   }), Math.max(0, room.deadline - Date.now()));
 }
 async function start(room: Room) {
+  const nextVersion=(room.state?.version??-1)+1;
   room.matchId = newMatchId();
-  room.state = createGame(room.members.map(m => ({ id: m.id, name: m.name, bot: m.bot ? 'medium' as const : undefined })));
+  room.rematchVotes=[];
+  room.receipts=[];
+  room.actions.clear();
+  room.lastAction=undefined;
+  room.state = {...createGame(room.members.map(m => ({ id: m.id, name: m.name, bot: m.bot ? 'medium' as const : undefined }))),version:nextVersion};
   await schedule(room);
 }
 const server = createServer((req,res) => {
@@ -187,8 +198,22 @@ const server = createServer((req,res) => {
   res.writeHead(404); res.end();
 });
 const wss = new WebSocketServer({ server, maxPayload: 16384, verifyClient: ({origin}: {origin: string}) => origin === allowedOrigin });
+const responsiveSockets=new WeakSet<WebSocket>();
+const heartbeat=setInterval(()=>{
+  for(const socket of wss.clients){
+    if(socket.readyState!==WebSocket.OPEN) continue;
+    if(!responsiveSockets.delete(socket)){socket.terminate();continue;}
+    socket.ping();
+    if(socketGuests.has(socket))send(socket,{type:'heartbeat'});
+  }
+},12_000).unref();
+wss.once('close',()=>clearInterval(heartbeat));
 wss.on('connection', (ws,req) => {
+  responsiveSockets.add(ws);
+  ws.on('pong',()=>responsiveSockets.add(ws));
   let lastChat = 0;
+  let lastReaction=0;
+  let lastSticker=0;
   let burst=0;let windowStart=Date.now();
   let lastRoomRequest = 0;
   ws.on('message', data => {
@@ -214,8 +239,8 @@ wss.on('connection', (ws,req) => {
       }
       socketGuests.set(ws, guest); sockets.set(guest.id, ws);
       if(guest.accountId)emitPresence(guest.id,true);
-      send(ws, { type: 'welcome', ...guest, emailEnabled: emailEnabled && !guest.accountId });
       const existing = roomOf(guest.id);
+      send(ws, { type: 'welcome', ...guest, roomCode:existing?.code??null, emailEnabled: emailEnabled && !guest.accountId });
       if (existing) {
         if (existing.state) voicePeers(existing);
         await broadcast(existing);
@@ -247,7 +272,7 @@ wss.on('connection', (ws,req) => {
     }
     if (message.type === 'create' || message.type === 'find') {
       if (roomOf(guest.id)) { error(ws,'Already in a room'); return; }
-      let room = message.type === 'find' ? [...rooms.values()].find(r => !r.private && !r.state && r.capacity === message.capacity && r.members.length < r.capacity) : undefined;
+      let room = message.type === 'find' ? [...rooms.values()].find(r => !r.private && !r.state && r.capacity === message.capacity && r.members.length < r.capacity && r.members.every(member=>sockets.get(member.id)?.readyState===WebSocket.OPEN)) : undefined;
       if (!room) { room = { code: message.type === 'create' ? await privateCode() : publicCode(), capacity: message.capacity, private: message.type === 'create', host: guest.id, members: [], chat: [], actions: new Set() }; rooms.set(room.code, room); }
       room.members.push({ id: guest.id, name: guest.name, ready: true });
       if (!room.private && room.members.length === room.capacity) await start(room); else await broadcast(room);
@@ -297,29 +322,26 @@ wss.on('connection', (ws,req) => {
       const target=sockets.get(message.to);if(target)send(target,{type:'voiceSignal',from:guest.id,signal:message.signal});return;
     }
     if (message.type === 'leave') {
-      if (room.state) {
+      const previous=room.state;
+      voiceAudience.delete(guest.id);
+      room.members=room.members.filter(player=>player.id!==guest.id);
+      room.rematchVotes=room.rematchVotes?.filter(id=>id!==guest.id);
+      if(room.host===guest.id) room.host=room.members.find(player=>!player.bot&&sockets.has(player.id))?.id??room.members.find(player=>!player.bot)?.id??'';
+      if (!room.members.some(player=>!player.bot)) {
         clearTimeout(room.timer);
         room.deadline = undefined;
-        if (room.state.phase !== 'finished') {
-          room.state = cancelMatch(room.state, member.id);
-        }
+        if (previous && previous.phase!=='finished') room.state=cancelMatch(previous,member.id);
         rooms.delete(room.code);
-        await persist(room);
-        for (const player of room.members) {
-          voiceAudience.delete(player.id);
-          const socket = sockets.get(player.id);
-          if (socket) send(socket, { type: 'left', matchEnded: true });
-        }
-        return;
+        await persist(previous?room:undefined);
+      } else if (previous&&previous.phase!=='finished') {
+        room.state=resign(previous,member.id);
+        const sameAction=room.state.turn===previous.turn&&room.state.phase===previous.phase;
+        await schedule(room,previous,sameAction);
+      } else {
+        await broadcast(room);
       }
-      voiceAudience.delete(guest.id);
-      room.members = room.members.filter(m=>m.id!==guest.id);
-      if (room.host===guest.id) room.host=room.members.find(m=>!m.bot)?.id ?? '';
-      send(ws,{type:'left'});
-      if (!room.members.some(m=>!m.bot)) {
-        rooms.delete(room.code); await persist();
-      }
-      else await broadcast(room);
+      if(previous)voicePeers(room);
+      send(ws,{type:'left',matchEnded:Boolean(previous)});
       return;
     }
     if (message.type === 'ready') { if (room.state) return; member.ready = message.value; await broadcast(room); return; }
@@ -329,8 +351,48 @@ wss.on('connection', (ws,req) => {
       room.members.push({ id: `bot-${room.code}-${n}`, name: `Computer ${n}`, bot: true, ready: true }); await broadcast(room); return;
     }
     if (message.type === 'start') {
-      if (room.state || room.host !== guest.id || room.members.length < 2 || !room.members.every(m=>m.ready)) { error(ws,'All players must be ready'); return; }
+      if (room.state || room.host !== guest.id || room.members.length < 2 || !room.members.every(m=>m.ready&&(m.bot||sockets.get(m.id)?.readyState===WebSocket.OPEN))) { error(ws,'All players must be connected and ready'); return; }
       await start(room); return;
+    }
+    if (message.type === 'rematch') {
+      if (room.state?.phase!=='finished') {error(ws,'Finish the match before voting for a rematch');return;}
+      const humans=room.members.filter(player=>!player.bot);
+      const votes=new Set(room.rematchVotes??[]);
+      if(message.ready) votes.add(guest.id);else votes.delete(guest.id);
+      room.rematchVotes=[...votes];
+      if(room.members.length>=2&&humans.every(player=>votes.has(player.id)&&sockets.get(player.id)?.readyState===WebSocket.OPEN)) await start(room);
+      else await broadcast(room);
+      return;
+    }
+    if (message.type === 'reaction') {
+      if(!room.state||Date.now()-lastReaction<1200)return;
+      lastReaction=Date.now();
+      const blockedBy=new Set<string>();
+      if(connection) {
+        const rows=await connection.database.query('SELECT owner FROM blocks WHERE target=$1',[guest.id]);
+        for(const {owner} of rows.rows) blockedBy.add(owner);
+      }
+      const event={type:'reaction',sequence:++reactionSequence,playerId:guest.id,reaction:message.reaction};
+      for(const target of room.members){const socket=sockets.get(target.id);if(socket&&!blockedBy.has(target.id))send(socket,event);}
+      return;
+    }
+    if (message.type === 'sendSticker') {
+      const reject=(reason:string)=>send(ws,{type:'stickerError',matchId:message.matchId,reason});
+      if (!room.state || room.state.phase==='finished' || room.matchId!==message.matchId) {reject('This match is no longer available for stickers.');return;}
+      if (Date.now()-lastSticker<1200) {reject('Wait a moment before sending another sticker.');return;}
+      const recipient=room.members.find(player=>player.id===message.to&&!player.bot&&player.id!==guest.id);
+      const target=recipient ? sockets.get(recipient.id) : undefined;
+      if (!target || target.readyState!==WebSocket.OPEN) {reject('This player is unavailable for stickers.');return;}
+      lastSticker=Date.now();
+      if (connection) {
+        const {rows}=await connection.database.query(`SELECT 1 FROM blocks WHERE
+          (owner=$1 AND target=$2) OR (owner=$2 AND target=$1) LIMIT 1`,[guest.id,message.to]);
+        if (rows.length) {reject('This player is unavailable for stickers.');return;}
+      }
+      if (target.readyState!==WebSocket.OPEN) {reject('This player is unavailable for stickers.');return;}
+      send(target,{type:'sticker',matchId:room.matchId,sequence:++stickerSequence,from:guest.id,sticker:message.sticker});
+      send(ws,{type:'stickerSent',matchId:room.matchId,to:message.to});
+      return;
     }
     if (message.type === 'chat') {
       if (Date.now()-lastChat < 1500) { error(ws,'Please wait before sending another message'); return; }

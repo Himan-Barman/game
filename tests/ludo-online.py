@@ -90,6 +90,10 @@ with sync_playwright() as p:
         if a.locator('.play-arena').count():
             a.get_by_role('button',name='Leave match',exact=True).click()
             a.locator('dialog').get_by_role('button',name='Leave match',exact=True).click()
-            for page in pages: expect(page.locator('.play-arena')).to_have_count(0,timeout=10000)
-            print('Private QA match closed for both players',flush=True)
+            expect(a.locator('.play-arena')).to_have_count(0,timeout=10000)
+            expect(b.get_by_role('dialog',name='Match results')).to_be_visible(timeout=10000)
+            b.get_by_role('button',name='Close results',exact=True).click()
+            b.get_by_role('button',name='Leave match',exact=True).click()
+            b.get_by_role('dialog',name='Leave this match?').get_by_role('button',name='Leave match',exact=True).click()
+            print('Leaving forfeits the seat and the opponent sees the result',flush=True)
         browser.close()

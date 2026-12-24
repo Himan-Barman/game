@@ -11,7 +11,7 @@ export default function Games() {
       <h1>Find your next<br /><span>favorite.</span></h1>
       <p>We’re starting with the one that brings everyone around the table.</p>
       <div className="game-grid">
-        {games.map(game=><GameCard key={game.id} game="ludo" title={game.name} subtitle={game.description} href={game.href}/>)}
+        {games.map(game=><GameCard key={game.id} game={game.artwork} title={game.name} subtitle={game.description} href={game.href}/>)}
       </div>
     </main>
   </div>;

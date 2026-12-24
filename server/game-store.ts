@@ -4,7 +4,7 @@ import type { Database } from './database';
 import type { ActionReceipt } from './action-receipts';
 
 export type StoredGuest = { id: string; secret: string; name: string; accountId?: string; verifiedEmail?: string };
-export type StoredRoom = { code: string; capacity: number; private: boolean; host: string; members: {id:string;name:string;bot?:boolean;ready:boolean}[]; state?: LudoState; matchId?: string; lastAction?: {id:string;version:number}; chat: {id:string;playerId?:string;name:string;text:string;time:number;recipients?:string[]}[]; actions: string[]; deadline?: number; receipts?:ActionReceipt[] };
+export type StoredRoom = { code: string; capacity: number; private: boolean; host: string; members: {id:string;name:string;bot?:boolean;ready:boolean}[]; state?: LudoState; matchId?: string; rematchVotes?: string[]; lastAction?: {id:string;version:number}; chat: {id:string;playerId?:string;name:string;text:string;time:number;recipients?:string[]}[]; actions: string[]; deadline?: number; receipts?:ActionReceipt[] };
 
 /** One game process owns its rooms. All writes are awaited before broadcasting. */
 export class GameStore {

@@ -94,6 +94,24 @@ export function useRoomVoice(roomCode: string | undefined, playerId: string | un
     });
   }, [closePeer, directions, syncAudio]);
 
+  const applyAudience = (update: VoiceAudience) => {
+    selected.current = update;
+    setAudience(update);
+    if (!update.microphone.length) {
+      microphone.current?.getTracks().forEach(track => track.stop());
+      microphone.current = null;
+    }
+    for (const [id,peer] of peers.current) syncPeer(id,peer);
+    if (!update.speaker.length) {
+      void speaker.current?.close().catch(() => {});
+      speaker.current = null;
+    }
+    if (update.microphone.length || update.speaker.length) send({ type: 'voiceJoin', ...update });
+    else send({ type: 'voiceLeave' });
+  };
+
+  const mute = (control: VoiceControl) => applyAudience({ ...selected.current, [control]: [] });
+
   const toggle = async (control: VoiceControl, id: string) => {
     if (!roomCode || !playerId || id === playerId || starting.current) return;
     setError('');
@@ -144,21 +162,7 @@ export function useRoomVoice(roomCode: string | undefined, playerId: string | un
       }
     }
 
-    const update = { ...selected.current, [control]: next };
-    selected.current = update;
-    setAudience(update);
-    if (!update.microphone.length) {
-      microphone.current?.getTracks().forEach(track => track.stop());
-      microphone.current = null;
-    }
-    const peer = peers.current.get(id);
-    if (peer) syncPeer(id, peer);
-    if (!update.speaker.length) {
-      void speaker.current?.close().catch(() => {});
-      speaker.current = null;
-    }
-    if (update.microphone.length || update.speaker.length) send({ type: 'voiceJoin', ...update });
-    else send({ type: 'voiceLeave' });
+    applyAudience({ ...selected.current, [control]: next });
   };
 
   const makePeer = useCallback((id: string) => {
@@ -236,7 +240,7 @@ export function useRoomVoice(roomCode: string | undefined, playerId: string | un
     }
   }, [directions, makePeer, playerId, send, syncAudio, syncPeer]);
 
-  return { audience, links, connected, error, busy, toggle, receive, stop };
+  return { audience, links, connected, error, busy, toggle, mute, receive, stop };
 }
 
 export type RoomVoice = ReturnType<typeof useRoomVoice>;

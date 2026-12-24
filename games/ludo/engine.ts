@@ -71,7 +71,7 @@ export function createGame(players: Omit<Player, 'seat'>[]): LudoState {
     players: assigned,
     tokens: Object.fromEntries(assigned.map(p => [p.id, [-1, -1, -1, -1]])),
     turn: 0, phase: 'roll', dice: null, lastRoll: null, sixes: 0, rankings: [], version: 0,
-    event: `${assigned[0].name} starts the game.`
+    event: `First roll: ${assigned[0].name}.`
   };
   assertLudoState(state);
   return state;
@@ -179,8 +179,8 @@ export function roll(state: LudoState, dice: number): LudoState {
   if (sixes === 3) return nextTurn({ ...state, lastRoll, lastEvent:{...lastEvent,skipped:'three-sixes'}, version:state.version + 1, sixes:0, event: `${player.name} rolled three sixes. Turn skipped.` });
   const rolled: LudoState = { ...state, dice, lastRoll, lastEvent, sixes, phase: 'move', version: state.version + 1, event: `${player.name} rolled ${dice}.` };
   if (!legalMoves(rolled).length) {
-    if (dice === 6) return { ...rolled, lastEvent:{...lastEvent,skipped:'no-move',bonus:'six'}, phase: 'roll', dice: null, event: `${player.name} rolled 6 but has no legal move. Roll again.` };
-    return nextTurn({ ...rolled, lastEvent:{...lastEvent,skipped:'no-move'}, event: `${player.name} rolled ${dice} and has no legal move.` });
+    if (dice === 6) return { ...rolled, lastEvent:{...lastEvent,skipped:'no-move',bonus:'six'}, phase: 'roll', dice: null, event: `${player.name} rolled 6. No legal move, so roll again.` };
+    return nextTurn({ ...rolled, lastEvent:{...lastEvent,skipped:'no-move'}, event: `${player.name} rolled ${dice}. No legal move. Turn passed.` });
   }
   return rolled;
 }

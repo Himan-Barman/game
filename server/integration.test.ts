@@ -71,21 +71,24 @@ describe('authoritative room server',()=>{
         const views = await Promise.all(automatic);
         expect(views[0].state.tokens).toEqual(expected.tokens);
         expect(views[1].state).toEqual(views[0].state);
-        const left = players.map(player => waitMessage(player.ws, data => data.type === 'left'));
+        const survivor=players.find(player=>player!==actor)!;
+        const result=waitMessage(survivor.ws,data=>data.type==='room'&&data.state?.phase==='finished');
+        const left=waitMessage(actor.ws,data=>data.type==='left');
         send(actor.ws, { type:'leave' });
-        await Promise.all(left);
+        expect((await result).state.rankings).toEqual([survivor.guest.id]);
+        await left;
         return;
       }
       const updated = waitMessage(players[0].ws, data => data.type === 'room' && data.state?.version > state.version);
       send(actor.ws, { type: state.phase === 'roll' ? 'roll' : 'move', token:choices[0], actionId:crypto.randomUUID(), version:state.version });
       const room = await updated;
       state = room.state;
-      if (legalMoves(state).length === 1) expect(room.deadline - Date.now()).toBeLessThanOrEqual(AUTO_MOVE_MS);
+      if (legalMoves(state).length === 1) expect(room.deadline-room.serverTime).toBeLessThanOrEqual(AUTO_MOVE_MS);
     }
     throw new Error('No single-piece roll was reached');
   });
   for(const count of [2,3,4,5,6]) it(`matches ${count} independent clients into one public game`,async()=>{
-    const players=[];
+    const players: Awaited<ReturnType<typeof connect>>[]=[];
     for(let index=0;index<count;index++) players.push(await connect(`Public ${count}-${index}`));
     const started=players.map(player=>waitMessage(player.ws,data=>data.type==='room' && data.state?.phase==='roll'));
     for(const player of players) send(player.ws,{type:'find',capacity:count});
@@ -101,9 +104,29 @@ describe('authoritative room server',()=>{
     send(actor.ws,{type:'roll',actionId,version:0});
     expect((await duplicate).version).toBe(first.version);
     if (count === 6) {
-      const exits = players.map(({ ws }) => waitMessage(ws, data => data.type === 'left'));
+      const sender=players[0],recipient=players[1];
+      const delivered=waitMessage(recipient.ws,data=>data.type==='sticker');
+      const confirmed=waitMessage(sender.ws,data=>data.type==='stickerSent');
+      const observers=players.filter(player=>player!==recipient);
+      const leaked: any[]=[];
+      const watch=(raw:WebSocket.RawData)=>{const event=JSON.parse(raw.toString());if(event.type==='sticker')leaked.push(event);};
+      observers.forEach(({ws})=>ws.on('message',watch));
+      send(sender.ws,{type:'sendSticker',matchId:views[0].matchId,to:recipient.guest.id,sticker:'dice'});
+      expect(await delivered).toMatchObject({from:sender.guest.id,sticker:'dice',matchId:views[0].matchId});
+      expect(await confirmed).toMatchObject({to:recipient.guest.id,matchId:views[0].matchId});
+      const rejected=waitMessage(recipient.ws,data=>data.type==='stickerError');
+      send(recipient.ws,{type:'sendSticker',matchId:views[0].matchId,to:recipient.guest.id,sticker:'clap'});
+      expect((await rejected).reason).toContain('unavailable');
+      const watching=players.filter((_,index)=>index!==3);
+      const continued=watching.map(({ws})=>waitMessage(ws,data=>data.type==='room'&&data.state?.lastEvent?.kind==='resign'));
+      const exit=waitMessage(players[3].ws,data=>data.type==='left');
       send(players[3].ws, { type: 'leave' });
-      expect((await Promise.all(exits)).every(exit => exit.matchEnded)).toBe(true);
+      expect((await exit).matchEnded).toBe(true);
+      const ongoing=await Promise.all(continued);
+      observers.forEach(({ws})=>ws.off('message',watch));
+      expect(leaked).toEqual([]);
+      expect(ongoing.every(view=>view.members.length===5&&view.state.phase!=='finished')).toBe(true);
+      expect(ongoing[0].state.players.find((player:any)=>player.id===players[3].guest.id).resigned).toBe(true);
     }
   });
   it('creates a room, synchronizes two players, and rejects the wrong turn',async()=>{
@@ -122,6 +145,12 @@ describe('authoritative room server',()=>{
     expect(room.state.players).toHaveLength(2);
     expect(room.deadline - Date.now()).toBeGreaterThan(59_000);
     expect(room.deadline - Date.now()).toBeLessThanOrEqual(60_000);
+    const reacted=waitMessage(b.ws,d=>d.type==='reaction');
+    send(a.ws,{type:'reaction',reaction:'nice'});
+    expect(await reacted).toMatchObject({playerId:a.guest.id,reaction:'nice'});
+    const invalidReaction=waitMessage(b.ws,d=>d.type==='error');
+    send(b.ws,{type:'reaction',reaction:'not-allowed'});
+    expect((await invalidReaction).message).toBe('Invalid message');
     const onlyOneEnabled = waitMessage(a.ws, d => d.type === 'voicePeers');
     send(a.ws, { type: 'voiceJoin', microphone: [b.guest.id], speaker: [] });
     expect((await onlyOneEnabled).links).toEqual([]);
@@ -148,18 +177,22 @@ describe('authoritative room server',()=>{
     const reconnected=new WebSocket(endpoint,{headers:{Origin:'http://localhost:3000'}});
     clients.push(reconnected);
     await new Promise<void>((resolve,reject)=>{reconnected.once('open',()=>resolve());reconnected.once('error',reject);});
+    const welcome=waitMessage(reconnected,d=>d.type==='welcome');
     const restored=waitMessage(reconnected,d=>d.type==='room'&&d.code===first.code);
     send(reconnected,{type:'hello',id:b.guest.id,secret:b.guest.secret});
-    expect((await restored).state.version).toBe(rolled.state.version);
-    const departed=waitMessage(a.ws,d=>d.type==='left');
+    expect((await welcome).roomCode).toBe(first.code);
+    const snapshot=await restored;
+    expect(snapshot.state).toEqual(rolled.state);
+    expect(snapshot.deadline).toBe(rolled.deadline);
+    const result=waitMessage(a.ws,d=>d.type==='room'&&d.state?.phase==='finished');
     const confirmed=waitMessage(reconnected,d=>d.type==='left');
     send(reconnected,{type:'leave'});
-    expect(await Promise.all([departed, confirmed])).toEqual([
-      { type: 'left', matchEnded: true },
-      { type: 'left', matchEnded: true },
-    ]);
-    const closed=waitMessage(reconnected,d=>d.type==='left');
+    expect((await confirmed).matchEnded).toBe(true);
+    const finished=await result;
+    expect(finished.state.rankings).toEqual([a.guest.id]);
+    expect(finished.members).toHaveLength(1);
+    const rejected=waitMessage(reconnected,d=>d.type==='error');
     send(reconnected,{type:'join',code:first.code,resume:true});
-    expect((await closed).matchEnded).toBe(true);
+    expect((await rejected).message).toBe('Room is full or already started');
   });
 });

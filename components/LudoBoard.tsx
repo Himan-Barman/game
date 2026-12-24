@@ -47,7 +47,7 @@ export function LudoBoard({ state, positions = state.tokens, onToken, activePlay
     const lane = step - 59;
     return [300 + Math.cos(angle) * (210 - lane * 28), 300 + Math.sin(angle) * (210 - lane * 28)];
   };
-  const tokens = state.players.flatMap(player => positions[player.id].map((step, index) => {
+  const tokens = state.players.filter(player=>!player.resigned).flatMap(player => positions[player.id].map((step, index) => {
     const [x, y] = rotateBoardPoint(...tokenXY(player.seat, step, index), rotation);
     return { player, step, index, x, y, legal: player.id === activePlayerId && valid.includes(index) };
   }));

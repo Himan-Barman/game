@@ -79,12 +79,13 @@ export function GameSetup({ mode, profile, count, difficulty, name, roomCode, on
             : <Button className="setup-panel__main-action" disabled={!onlineReady} onClick={onOnlineAction}>
                 {mode === 'online' ? 'Find players' : 'Create room'} <ArrowRight size={18}/>
               </Button>}
-          {mode === 'private' && <form className="setup-join" onSubmit={event => { event.preventDefault(); onJoin(); }}>
+          {mode === 'private' && <form className="setup-join" onSubmit={event => { event.preventDefault(); if(onlineReady&&/^\d{6}$/.test(roomCode))onJoin(); }}>
             <TextInput aria-label="Six-digit room ID" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required
               value={roomCode} onChange={event => onRoomCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
               placeholder="6-digit room ID"/>
             <Button type="submit" variant="secondary" disabled={!onlineReady || !/^\d{6}$/.test(roomCode)}>Join</Button>
           </form>}
+          {!isLocal&&!onlineReady&&!error&&<p className="lobby-status" role="status">Room controls are available once connected.</p>}
           {error && <p className="ui-error" role="alert">{error}</p>}
         </div>
       </section>

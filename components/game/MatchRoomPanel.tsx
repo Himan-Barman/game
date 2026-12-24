@@ -6,9 +6,11 @@ import { AudiencePicker } from './AudiencePicker';
 import { DismissibleDialog } from '@/components/DismissibleDialog';
 import { Button, PlayerAvatar } from '@/components/ui';
 import { request } from '@/lib/api-client';
-import { memberPhoto, type Room } from '@/lib/game-types';
+import { memberPhoto, REACTIONS, type Reaction, type Room } from '@/lib/game-types';
 
-export function MatchRoomPanel({room,playerId,open,input,error,onClose,onInput,onSend}:{room:Room;playerId?:string;open:boolean;input:string;error:string;onClose:()=>void;onInput:(text:string)=>void;onSend:(text:string,recipients?:string[])=>void}) {
+const reactionLabels: Record<Reaction,string> = {nice:'Nice move',wow:'Wow',lucky:'Lucky roll',goodGame:'Good game'};
+
+export function MatchRoomPanel({room,playerId,open,connected,input,error,onClose,onInput,onSend,onReact}:{room:Room;playerId?:string;open:boolean;connected:boolean;input:string;error:string;onClose:()=>void;onInput:(text:string)=>void;onSend:(text:string,recipients?:string[])=>void;onReact:(value:Reaction)=>void}) {
   const [audience,setAudience]=useState<string[]|null>(null);
   const [muted,setMuted]=useState<string[]>([]);
   const [notice,setNotice]=useState('');
@@ -16,8 +18,11 @@ export function MatchRoomPanel({room,playerId,open,input,error,onClose,onInput,o
   const [reportError,setReportError]=useState('');
   const [reportBusy,setReportBusy]=useState(false);
   const panelRef=useRef<HTMLElement>(null);
+  const listRef=useRef<HTMLDivElement>(null);
+  const latest=room.chat.at(-1)?.id;
 
   useEffect(()=>{setAudience(previous=>previous?.filter(id=>room.members.some(member=>member.id===id))??null);},[room.members]);
+  useEffect(()=>{const list=listRef.current;if(open&&list)list.scrollTop=list.scrollHeight;},[open,latest]);
 
   useEffect(()=>{
     if (!open) return;
@@ -26,7 +31,7 @@ export function MatchRoomPanel({room,playerId,open,input,error,onClose,onInput,o
       for (const menu of menus()) if (!menu.contains(event.target as Node)) menu.open=false;
     };
     const handleEscape=(event: KeyboardEvent)=>{
-      if (event.key!=='Escape' || report) return;
+      if (event.key!=='Escape' || report || document.querySelector('dialog[open]')) return;
       const opened=[...menus()];
       if (opened.length) {
         opened.forEach(menu=>{menu.open=false;});
@@ -44,20 +49,19 @@ export function MatchRoomPanel({room,playerId,open,input,error,onClose,onInput,o
   },[open,report,onClose]);
 
   const messages=room.chat.filter(message=>!muted.includes(message.playerId ?? message.name));
-  const submit=(text:string)=>{if(text.trim() && (audience===null||audience.length))onSend(text,audience??undefined);};
+  const submit=(text:string)=>{if(connected&&text.trim()&&(audience===null||audience.length))onSend(text,audience??undefined);};
   const block=async(id:string)=>{
     try { await request('block',{id,blocked:true});setNotice('Player blocked.'); }
     catch(error){setNotice((error as Error).message);}
   };
 
   return <>
-    {open&&<button type="button" className="chat-scrim is-open" onClick={onClose} aria-label="Dismiss match chat" tabIndex={-1}/>}
-    <aside ref={panelRef} className={`match-side match-room-panel ${open?'is-open':''}`} aria-label="Match chat">
+    <aside id="match-chat" ref={panelRef} className={`match-side match-room-panel ${open?'is-open':''}`} aria-label="Match chat">
       <header className="match-side__heading">
         <div className="match-side__title"><MessageCircle size={19}/><h2>Chat</h2></div>
-        <button className="match-side__close" onClick={onClose} aria-label="Close panel"><X size={21}/></button>
+        <button className="match-side__close" onClick={onClose} aria-label="Close panel"><X size={19}/></button>
       </header>
-      <div className="chat-list" aria-live="polite">
+      <div className="chat-list" aria-live="polite" ref={listRef}>
         {messages.length?messages.map(message=><div key={message.id} className="chat-message">
           <PlayerAvatar name={message.name} color="#7bb5ff" size="sm" photo={memberPhoto(room.members.find(member=>member.id===message.playerId))}/>
           <div>
@@ -74,10 +78,15 @@ export function MatchRoomPanel({room,playerId,open,input,error,onClose,onInput,o
         </div>):<div className="chat-empty"><MessageCircle size={24}/><strong>No messages yet</strong><p>Say hello to start the conversation.</p></div>}
       </div>
       {!!muted.length&&<button className="chat-unmute" onClick={()=>setMuted([])}>Unmute chat ({muted.length})</button>}
-      <AudiencePicker room={room} playerId={playerId} label="Send to" value={audience} onChange={setAudience}/>
+      <div className="match-chat-tools">
+        <details className="match-chat-recipient"><summary>{audience===null?'Send to everyone':`Send to ${audience.length} selected`}</summary><AudiencePicker room={room} playerId={playerId} label="Send to" value={audience} onChange={setAudience}/></details>
+        <div className="match-chat-reactions" role="group" aria-label="Quick reactions">
+          {(Object.keys(REACTIONS) as Reaction[]).map(value=><button key={value} type="button" aria-label={reactionLabels[value]} title={reactionLabels[value]} disabled={!connected} onClick={()=>onReact(value)}>{REACTIONS[value]}</button>)}
+        </div>
+      </div>
       <form className="chat-entry" onSubmit={event=>{event.preventDefault();submit(input);}}>
-        <input value={input} onChange={event=>onInput(event.target.value)} maxLength={160} aria-label="Chat message" placeholder="Write a message"/>
-        <button aria-label="Send message" disabled={!input.trim()||Boolean(audience&&!audience.length)}><Send size={18}/></button>
+        <input value={input} onChange={event=>onInput(event.target.value)} maxLength={160} aria-label="Chat message" placeholder={connected?'Write a message':'Chat unavailable while disconnected'}/>
+        <button aria-label="Send message" disabled={!connected||!input.trim()||Boolean(audience&&!audience.length)}><Send size={18}/></button>
       </form>
       {(error||notice)&&<p className="ui-error" role="status">{error||notice}</p>}
     </aside>

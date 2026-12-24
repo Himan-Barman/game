@@ -12,7 +12,7 @@ import '@/app/account.css';
 
 type Section='home'|'profile'|'friends'|'chats'|'history'|'settings'|'admin';
 const primaryNav=[['home','Home',Home],['friends','Friends',Users],['chats','Chats',MessageCircle],['history','History',Clock3],['settings','Settings',Settings2]] as const;
-const playModes=[['online','Play online','Find a table with real players',Globe2],['private','Private room','Make a table for your people',LockKeyhole],['computer','Vs computer','Play at your own pace',Bot],['local','Pass & play','One screen, everyone in',Users]] as const;
+const playModes=[['private','Play with friends','Invite friends to a private room',LockKeyhole],['online','Play online','Find a table with other players',Globe2],['computer','Vs computer','Practice at your own pace',Bot],['local','Pass & play','Take turns on this device',Users]] as const;
 const avatars:Record<string,string>={orbit:'◉',dice:'⚄',bolt:'ϟ',crown:'♛',leaf:'❧',star:'✦'};
 function formData(event:React.FormEvent<HTMLFormElement>) {event.preventDefault();return Object.fromEntries(new FormData(event.currentTarget));}
 function ProfileImage({user,small=false}:{user:any;small?:boolean}) { return user?.avatar?.startsWith('data:image/webp;')?<img src={user.avatar} alt="" width={small?40:80} height={small?40:80}/>:<span aria-hidden="true">{avatars[user?.avatar]??user?.display_name?.[0]?.toUpperCase()??'P'}</span>; }

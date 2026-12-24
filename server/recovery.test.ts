@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { randomInt, randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
-import { createGame, roll, type LudoState } from '../lib/ludo';
+import { createGame, resign, roll, type LudoState } from '../lib/ludo';
 import type { ActionReceipt } from './action-receipts';
 
 const pause=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -40,11 +40,11 @@ async function fixture(state:LudoState,deadline:number,receipts:ActionReceipt[]=
     }
     throw new Error('Recovery server did not start');
   };
-  const connect=async()=>{
+  const connect=async(id='p0')=>{
     const socket=new WebSocket(`ws://127.0.0.1:${port}`,{headers:{Origin:'http://localhost:3000'}});sockets.push(socket);
     await new Promise<void>((resolve,reject)=>{socket.once('open',resolve);socket.once('error',reject);});
     const room=message(socket,data=>data.type==='room');
-    socket.send(JSON.stringify({type:'hello',id:'p0',secret:'test-only-secret'}));
+    socket.send(JSON.stringify({type:'hello',id,secret:'test-only-secret'}));
     return {socket,room:await room};
   };
   return {start,stop,connect,read:async()=>JSON.parse(await readFile(file,'utf8')),cleanup:async()=>{
@@ -85,5 +85,28 @@ it('executes an expired automatic move once after recovery',async()=>{
     expect(restored.state.lastEvent.kind).toBe('move');expect(restored.state.turn).toBe(1);
     await pause(200);
     expect((await test.read()).rooms[0].state.version).toBe(state.version+1);
+  } finally {await test.cleanup();}
+},15000);
+
+it('starts a fresh match only after both returning players vote and rejects actions from the old round',async()=>{
+  const state=resign(createGame(players),'p1');
+  const test=await fixture(state,Date.now()+30_000);
+  try {
+    await test.start();
+    const a=await test.connect(),b=await test.connect('p1');
+    const firstVote=message(a.socket,data=>data.type==='room'&&data.rematchVotes?.length===1);
+    a.socket.send(JSON.stringify({type:'rematch',ready:true}));
+    expect((await firstVote).state.phase).toBe('finished');
+    const restarted=message(a.socket,data=>data.type==='room'&&data.state?.version>state.version);
+    const otherView=message(b.socket,data=>data.type==='room'&&data.state?.version>state.version);
+    b.socket.send(JSON.stringify({type:'rematch',ready:true}));
+    const [fresh,peer]=await Promise.all([restarted,otherView]);
+    expect(fresh.matchId).not.toBe(a.room.matchId);
+    expect(fresh.state.tokens).toEqual(createGame(players).tokens);
+    expect(fresh.state).toEqual(peer.state);
+    expect(fresh.rematchVotes).toEqual([]);
+    const stale=message(a.socket,data=>data.type==='error');
+    a.socket.send(JSON.stringify({type:'roll',version:0,actionId:randomUUID()}));
+    expect((await stale).message).toContain('match changed');
   } finally {await test.cleanup();}
 },15000);
