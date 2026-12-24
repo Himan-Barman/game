@@ -204,10 +204,20 @@ export function api(accounts: Accounts, origin: string, live: { rooms: () => unk
       }
       if (route === 'history' && !write) {
         return json({matches:(await db.query(`SELECT m.id,m.started_at,m.finished_at,g.name AS game,r.place,
-          (SELECT count(*)::integer FROM match_participants WHERE match_id=m.id) AS players
+          COALESCE(gs.state->>'cancelled'='true',false) AS cancelled,
+          results.players,results.winner,results.standings
           FROM match_participants p JOIN matches m ON m.id=p.match_id JOIN games g ON g.id=m.game_id
+          LEFT JOIN game_states gs ON gs.match_id=m.id
           LEFT JOIN match_results r ON r.match_id=p.match_id AND r.player_id=p.player_id
-          WHERE p.user_id=$1 ORDER BY m.started_at DESC LIMIT 100`,[user.id])).rows});
+          CROSS JOIN LATERAL (
+            SELECT count(*)::integer AS players,
+              max(mp.name) FILTER (WHERE mr.place=1) AS winner,
+              json_agg(json_build_object('name',mp.name,'bot',mp.bot,'place',mr.place,'you',mp.player_id=p.player_id)
+                ORDER BY mr.place NULLS LAST,mp.name,mp.player_id) AS standings
+            FROM match_participants mp LEFT JOIN match_results mr USING(match_id,player_id)
+            WHERE mp.match_id=m.id
+          ) results
+          WHERE p.user_id=$1 ORDER BY m.started_at DESC,m.id LIMIT 100`,[user.id])).rows});
       }
       if (route === 'chats' && !write) {
         const rooms = (await db.query(`SELECT c.room_code, max(c.created_at) AS last_message_at,

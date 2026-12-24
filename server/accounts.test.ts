@@ -5,7 +5,7 @@ import { migrate, type Database, type Sql } from './database';
 import { createServer, type Server } from 'node:http';
 import { api } from './api';
 import { GameStore } from './game-store';
-import { createGame, roll, resign } from '../lib/ludo';
+import { cancelMatch, createGame, roll, resign } from '../lib/ludo';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 
@@ -228,6 +228,33 @@ describe('persistent account security',()=>{
     expect((await db.query('SELECT finished_at FROM matches WHERE id=$1', [room.matchId])).rows[0].finished_at).toBeTruthy();
     expect((await db.query('SELECT * FROM match_results WHERE match_id=$1', [room.matchId])).rows).toHaveLength(0);
     expect((await db.query('SELECT state FROM game_states WHERE match_id=$1', [room.matchId])).rows[0].state.cancelled).toBe(true);
+  });
+  it('shows match winners and standings only to participants, with cancelled matches left unranked',async()=>{
+    const first=await createAccount('history-first@example.com','history_first','a long test password','Ari');
+    const second=await createAccount('history-second@example.com','history_second','a long test password','Bea');
+    const outsider=await createAccount('history-other@example.com','history_other','a long test password','Cam');
+    const a=(await accounts.session(first.session))!, b=(await accounts.session(second.session))!;
+    const game=createGame([{id:a.id,name:'Ari'},{id:b.id,name:'Bea'}]);
+    const makeRoom=(code:string,state:typeof game)=>({
+      code,capacity:2,private:true,host:a.id,members:game.players.map(({id,name})=>({id,name,ready:true})),
+      state,matchId:randomUUID(),chat:[],actions:[],
+    });
+    const completed=makeRoom('149501',resign(game,b.id));
+    const cancelled=makeRoom('149502',cancelMatch(game,a.id));
+    await new GameStore(db).save([], [completed,cancelled]);
+    const history=async(session:string)=>{
+      const response=await fetch(base+'history',{headers:{Cookie:`broplay_session=${session}`}});
+      expect(response.status).toBe(200);
+      return (await response.json()).matches;
+    };
+    const matches=await history(second.session);
+    expect(matches.find((match:any)=>match.id===completed.matchId)).toMatchObject({
+      winner:'Ari', place:2, players:2, standings:[{name:'Ari',place:1,you:false},{name:'Bea',place:2,you:true}],
+    });
+    expect(matches.find((match:any)=>match.id===cancelled.matchId)).toMatchObject({
+      winner:null, place:null, cancelled:true, standings:[{name:'Ari',place:null},{name:'Bea',place:null}],
+    });
+    expect(await history(outsider.session)).toEqual([]);
   });
   it('stores direct messages and streams live updates',async()=>{
     const first=await createAccount('direct-a@example.com','direct_a','a long test password','Ari');

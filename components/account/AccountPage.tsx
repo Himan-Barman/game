@@ -7,6 +7,7 @@ import { Brand } from '@/components/ui';
 import { request } from '@/lib/api-client';
 import { FriendsPanel } from './FriendsPanel';
 import { ChatsPanel } from './ChatsPanel';
+import { MatchHistory } from './MatchHistory';
 import '@/app/account.css';
 
 type Section='home'|'profile'|'friends'|'chats'|'history'|'settings'|'admin';
@@ -81,7 +82,7 @@ export default function AccountPage({section}:{section:Section}) {
         }}/><small>PNG, JPEG, or WebP · up to 10 MB</small></label><form className="account-form" onSubmit={event=>{void act('profile',{name:user.display_name,bio:user.bio,...formData(event)},'Avatar updated.');}}><fieldset className="avatar-options"><legend>Or pick a game icon</legend>{Object.entries(avatars).map(([name,symbol])=><label key={name}><input type="radio" name="avatar" value={name} defaultChecked={user.avatar===name} aria-label={name}/><span aria-hidden="true">{symbol}</span></label>)}</fieldset><button className="ui-button ui-button--primary" disabled={busy}>Save avatar</button></form></div>}
       </div>}
       {section==='friends' && <FriendsPanel initial={data} event={realtimeEvent}/>}
-      {section==='history' && <div className="account-panel"><h2>Recent matches</h2>{data.matches.length?<table className="account-table"><thead><tr><th>Game</th><th>Date</th><th>Players</th><th>Result</th></tr></thead><tbody>{data.matches.map((match:any)=><tr key={match.id}><td>{match.game}</td><td>{new Date(match.started_at).toLocaleDateString()}</td><td>{match.players}</td><td>{match.place?`#${match.place}`:match.finished_at?'Left match':'In progress'}</td></tr>)}</tbody></table>:<p className="account-empty">Your next online match starts this story. Local practice games stay on your device.</p>}</div>}
+      {section==='history' && <MatchHistory matches={data.matches}/>}
       {section==='chats' && <ChatsPanel initial={data} event={realtimeEvent}/> }
       {section==='settings' && <>
         <div className="account-tabs" role="tablist" aria-label="Settings sections">{([['preferences','Preferences'],['password','Password'],['account','Account']] as [typeof settingsTab,string][]).map(([tab,label])=><button key={tab} type="button" role="tab" aria-selected={settingsTab===tab} onClick={()=>{setSettingsTab(tab);setError('');setStatus('');}}>{label}</button>)}</div>
